@@ -1189,14 +1189,19 @@
     stopLive();
     const pk = state.pk && state.pk.groupId === g.id ? state.pk : (state.pk = { groupId: g.id, view: "picks", setup: false });
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top"><div><button class="btn link back" id="back">‹ ${esc(g.name)}</button></div>
+      <header class="top sticky-top"><div><button class="btn link back" id="back">‹ ${state.pkFrom === "today" ? "Games" : esc(g.name)}</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
       <h1 class="pk-title">🏆 Pick'em</h1>
       <div class="seg wide" role="group" aria-label="Pick'em">
         ${[["picks", "Make picks"], ["results", "Results"], ["board", "Leaderboard"]].map(([k, l]) => `<button data-pv="${k}" aria-pressed="${pk.view === k}">${l}</button>`).join("")}
       </div>
       <div id="pk"><div class="empty">Loading…</div></div>`;
-    document.getElementById("back").onclick = () => openGroup(g.id);
+    document.getElementById("back").onclick = () => {
+      if (state.pkFrom === "today") {   // came from the Pick'em button on the Games tab: go back there
+        state.pkFrom = null; state.chat.thread = null; state.chat.groupId = null;
+        state.tab = "today"; store.set("tab", "today"); renderApp(); window.scrollTo(0, 0);
+      } else openGroup(g.id);
+    };
     document.querySelectorAll("[data-pv]").forEach(b => b.onclick = () => { pk.view = b.dataset.pv; renderPickem(g); });
     document.getElementById("refresh").onclick = () => { pk.at = 0; loadPickem(g); };
     paintPickem(g);
@@ -1535,7 +1540,7 @@
   }
   $app.addEventListener("click", e => {
     const b = e.target.closest("[data-pk-open]");
-    if (b) { e.preventDefault(); state.pk = null; openGroup(b.dataset.pkOpen, "pickem"); }
+    if (b) { e.preventDefault(); state.pk = null; state.pkFrom = "today"; openGroup(b.dataset.pkOpen, "pickem"); }
   });
 
   // ------------------------------------------- games: yesterday / today / tomorrow
@@ -2388,7 +2393,7 @@
       <div id="threads"><div class="empty">Loading…</div></div>
       <p class="hint">Start a game thread with 💬 Discuss on any game in the Games tab.</p>`;
     document.getElementById("back").onclick = () => { state.chat.groupId = null; renderChat(); };
-    document.getElementById("openPickem").onclick = () => openGroup(id, "pickem");
+    document.getElementById("openPickem").onclick = () => { state.pkFrom = null; openGroup(id, "pickem"); };
     document.getElementById("gset").onclick = () => { state.chat.showSettings = !state.chat.showSettings; paintSettings(g); };
     await loadMembers(id);
     paintSettings(g);
