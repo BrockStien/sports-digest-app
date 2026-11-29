@@ -1606,10 +1606,14 @@
       games.sort((a, b) => (b.fav - a.fav) || (order[a.g.state] - order[b.g.state]) || ((a.g.start || 0) - (b.g.start || 0)));
       shown += games.length;
       const unit = { fight: "card", golf: "tournament", race: "race" }[lg.kind] || "game";
-      html += `<section class="card"><div class="card-head">${esc(lg.name)}<span>${games.length} ${unit}${games.length === 1 ? "" : "s"}</span></div>
+      // Each league folds open/closed with a tap on its header (remembered on this phone).
+      const closed = (store.get("leagueClosed") || {})[lg.key];
+      const liveN = games.filter(x => x.g.state === "in").length, favN = games.filter(x => x.fav).length;
+      html += `<details class="card league-sec" data-league-sec="${esc(lg.key)}" ${closed ? "" : "open"}>
+        <summary class="card-head"><span>${esc(lg.name)}</span><span>${games.length} ${unit}${games.length === 1 ? "" : "s"}${liveN ? ` · <span class="live">${liveN} live</span>` : ""}${favN ? ` · ★${favN}` : ""} <span class="chev">▾</span></span></summary>
         ${games.map(x => x.g.kind === "fight" ? cardRow(x.g, x.fav, s) : isEvent(x.g) ? eventRow(x.g, x.fav, s) : gameRow(x.g, x.fav, s)).join("")}
         ${hidden ? `<div class="more"><button class="btn link" data-showall>Show ${hidden} more unranked games</button></div>` : ""}
-      </section>`;
+      </details>`;
     }
     if (!shown) {
       const when = { "-1": "played yesterday", "0": "play today", "1": "play tomorrow" }[state.day];
@@ -1623,6 +1627,9 @@
     box.querySelectorAll("[data-showall]").forEach(b => b.onclick = () => { state.showAllCollege = true; paintToday(); });
     box.querySelectorAll("[data-discuss]").forEach(b => b.onclick = () => discuss(b.dataset.discuss));
     box.querySelectorAll("[data-all]").forEach(b => b.onclick = () => { state.forceMine = { ...(state.forceMine || {}), [state.day]: false }; renderToday(); });
+    box.querySelectorAll("details[data-league-sec]").forEach(dt => dt.addEventListener("toggle", () => {
+      const m = { ...(store.get("leagueClosed") || {}) }; m[dt.dataset.leagueSec] = !dt.open; store.set("leagueClosed", m);
+    }));
   }
 
   // ------------------------------------------------------------------- news
