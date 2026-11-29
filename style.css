@@ -634,3 +634,9 @@ body.hdr-hide .sched-card > .card-head, body.hdr-hide .league-sec[open] > summar
    "manipulation" turns off double-tap-to-zoom on these, while pinch-to-zoom still works. */
 html { touch-action: manipulation; }
 button, a, input, select, textarea, label, summary, [role="button"] { touch-action: manipulation; }
+
+/* Pick'em setup: one choice */
+.pk-setup .pk-mode { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-top: 1px solid var(--rule); font-size: 15px; }
+.pk-setup .pk-mode input { margin-top: 3px; }
+.pk-setup .pk-teams { padding: 0 0 6px 26px; }
+.pk-setup .subhead { margin-top: 14px; }
