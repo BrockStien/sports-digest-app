@@ -1321,15 +1321,17 @@
     stopLive();
     const pk = state.pk && state.pk.groupId === g.id ? state.pk : (state.pk = { groupId: g.id, view: "picks", setup: false });
     const contests = pkContests(g.pickem);
-    if (!contests.includes(pk.contest)) { pk.contest = contests[0] || ""; pk.at = 0; }
+    const overall = pk.contest === "all" && contests.length > 1;   // every Pick'em added together
+    if (!overall && !contests.includes(pk.contest)) { pk.contest = contests[0] || ""; pk.at = 0; }
     document.getElementById("view").innerHTML = `
       <header class="top sticky-top"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
-      <h1 class="pk-title">🏆 ${esc(pk.setup || !pk.contest ? "Pick'em settings" : pkTitle(pk.contest))}</h1>
-      ${contests.length > 1 ? `<div class="pk-contests" role="group" aria-label="Which Pick'em">${contests.map(c => `<button type="button" data-contest="${c}" aria-pressed="${!pk.setup && c === pk.contest}">${PK_EMOJI[c] || "🏆"} ${esc(PK_NAME[c] || c)}${(state.pkSum[g.id] || {}).by && state.pkSum[g.id].by[c] ? ` <span class="pk-count">${state.pkSum[g.id].by[c]}</span>` : ""}</button>`).join("")}</div>` : ""}
-      <div class="seg wide" role="group" aria-label="Pick'em">
+      <h1 class="pk-title">${pk.setup || !pk.contest ? "🏆 Pick'em settings" : overall ? "🏅 Overall leaderboard" : "🏆 " + esc(pkTitle(pk.contest))}</h1>
+      ${contests.length > 1 ? `<div class="pk-contests" role="group" aria-label="Which Pick'em">${contests.map(c => `<button type="button" data-contest="${c}" aria-pressed="${!pk.setup && c === pk.contest}">${PK_EMOJI[c] || "🏆"} ${esc(PK_NAME[c] || c)}${(state.pkSum[g.id] || {}).by && state.pkSum[g.id].by[c] ? ` <span class="pk-count">${state.pkSum[g.id].by[c]}</span>` : ""}</button>`).join("")}
+        <button type="button" data-contest="all" aria-pressed="${!pk.setup && overall}">🏅 Overall</button></div>` : ""}
+      ${overall && !pk.setup ? "" : `<div class="seg wide" role="group" aria-label="Pick'em">
         ${[["picks", "Make picks"], ["results", "Results"], ["board", "Leaderboard"]].map(([k, l]) => `<button data-pv="${k}" aria-pressed="${!pk.setup && pk.view === k}">${l}</button>`).join("")}
-      </div>
+      </div>`}
       <div id="pk"><div class="empty">Loading…</div></div>`;
     document.getElementById("back").onclick = () => {
       if (state.chatFrom) {   // came from the Pick'em button on the Games tab: go back there
@@ -1353,7 +1355,19 @@
   async function loadPickem(g) {
     const pk = state.pk;
     const r = document.getElementById("refresh"); if (r) r.classList.add("spin");
-    const c = pk.contest, settings = pkSettingsFor(g.pickem || {}, c);
+    const c = pk.contest;
+    if (c === "all") {
+      const [{ data: rows }, { data: fp }] = await Promise.all([
+        sb.rpc("pickem_board_all", { g: g.id, season_off: pk.seasonOff || 0 }),
+        sb.from("pickem_picks").select("starts_at").eq("group_id", g.id).order("starts_at").limit(1),
+        loadMembers(g.id),
+      ]);
+      if (pk !== state.pk || pk.contest !== c) return;
+      Object.assign(pk, { board: rows || [], firstPick: fp && fp[0] ? Date.parse(fp[0].starts_at) : Date.now(), firstPickFor: "all", games: [], weekly: {}, cal: null, picks: [], at: Date.now() });
+      if (state.chat.thread === "pickem" && state.chat.groupId === g.id) paintPickem(g);
+      return;
+    }
+    const settings = pkSettingsFor(g.pickem || {}, c);
     const [games] = await Promise.all([
       c ? pkGames(settings, PK_WEEKLY[c] ? (pk.weekSel || {}) : { cal: pk.calOff || 0 }) : Promise.resolve({ weekly: {}, games: [] }),
       loadMembers(g.id),
@@ -1394,6 +1408,31 @@
         <div class="small muted">${pk.games.length} game${pk.games.length === 1 ? "" : "s"} · you've picked ${picked}${open ? ` · ${open} still open` : ""}</div></div>
       <button type="button" class="icon-btn" data-cal="1" ${off >= 4 ? "disabled" : ""} aria-label="Next week">›</button></div>`;
   }
+  // Overall: every Pick'em in the group added together (each pick counts in its own league's season).
+  function paintOverall(g, box) {
+    const pk = state.pk, off = pk.seasonOff || 0, past = off < 0;
+    const y = new Date(pkSeasonFrom("nfl", off)).getUTCFullYear();
+    const rows = past ? pk.board.filter(x => x.sw + x.sl + x.sp > 0) : pk.board;
+    const pct = x => x.sw + x.sl ? Math.round(100 * x.sw / (x.sw + x.sl)) + "%" : "—";
+    const order = pkContests(g.pickem);
+    const breakdown = x => order.filter(c => x.by && x.by[c]).map(c => `${PK_EMOJI[c]} ${x.by[c][0]}–${x.by[c][1]}`).join(" · ");
+    box.innerHTML = `<div class="pk-week">
+        <button type="button" class="icon-btn" data-season="-1" ${(pk.firstPick || Date.now()) >= pkSeasonFrom("nfl", off) ? "disabled" : ""} aria-label="Previous season">‹</button>
+        <div class="pk-week-t"><div class="kicker">${past ? "Final standings" : "All Pick'ems combined"}</div><b>${y}–${String((y + 1) % 100).padStart(2, "0")} season</b></div>
+        <button type="button" class="icon-btn" data-season="1" ${off >= 0 ? "disabled" : ""} aria-label="Next season">›</button></div>` +
+      (rows.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th>${past ? "" : "<th>Week</th>"}<th>Total</th><th>%</th></tr></thead><tbody>
+        ${rows.map((x, i) => `<tr class="${x.user_id === me() ? "mine" : ""}"><td class="tm"><span class="rk">${i + 1}</span>${i === 0 && x.sw > 0 ? (past ? "🏆 " : "👑 ") : ""}${esc(x.name)}${breakdown(x) ? `<div class="small muted pk-by">${esc(breakdown(x))}</div>` : ""}</td>
+          ${past ? "" : `<td>${x.ww}-${x.wl}</td>`}<td><b>${x.sw}-${x.sl}</b>${x.sp ? `-${x.sp}` : ""}</td><td>${pct(x)}</td></tr>`).join("")}
+        </tbody></table></section>
+        <p class="small muted center">Wins from every Pick'em this group runs, added together. Each counts in its own league's season (MLB from Feb 1, the rest from Aug 1).${past ? "" : " Week = this Tuesday to Monday."} Heavy-schedule leagues (NHL, NBA, MLB) add more games, so check % too.</p>`
+        : `<div class="empty">No picks that season.</div>`);
+    box.querySelectorAll("[data-season]").forEach(b => b.onclick = async () => {
+      pk.seasonOff = Math.min(0, off + +b.dataset.season);
+      box.querySelectorAll("[data-season]").forEach(x => x.disabled = true);
+      const { data } = await sb.rpc("pickem_board_all", { g: g.id, season_off: pk.seasonOff });
+      pk.board = data || []; paintOverall(g, box);
+    });
+  }
   function wirePkSeason(g, box) {
     const pk = state.pk;
     box.querySelectorAll("[data-season]").forEach(b => b.onclick = async () => {
@@ -1430,6 +1469,7 @@
     for (const p of pk.picks) { const k = `${p.league}:${p.event_id}`; if (p.user_id === me()) mine.set(k, p); all.set(k, [...(all.get(k) || []), p]); }
     const day = d => new Intl.DateTimeFormat("en-US", { timeZone: s.timezone, weekday: "short", month: "short", day: "numeric" }).format(d);
     const ownerLink = owner ? `<p class="small muted center"><button type="button" class="btn link small" id="pkSetup">⚙ Pick'em settings</button></p>` : "";
+    if (pk.contest === "all") return paintOverall(g, box);
     if (pk.view === "board") {
       const off = pk.seasonOff || 0, from = pkSeasonFrom(pk.contest, off), past = off < 0;
       const rows = past ? pk.board.filter(x => x.sw + x.sl + x.sp > 0) : pk.board;

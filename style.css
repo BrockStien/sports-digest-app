@@ -642,8 +642,9 @@ button, a, input, select, textarea, label, summary, [role="button"] { touch-acti
 .pk-setup .subhead { margin-top: 14px; }
 
 /* Several Pick'ems in one group: switch between them */
-.pk-contests { display: flex; gap: 8px; overflow-x: auto; margin: -4px 0 12px; padding-bottom: 2px; scrollbar-width: none; }
+.pk-contests { display: flex; flex-wrap: wrap; gap: 8px; margin: -4px 0 12px; }
 .pk-contests::-webkit-scrollbar { display: none; }
 .pk-contests button { flex: none; border: 1.5px solid var(--rule); background: var(--card); color: var(--ink); border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .pk-contests button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--card)); color: var(--accent); }
 .pk-contests .pk-count { font-size: 11px; }
+.pk-by { font-weight: 400; margin-top: 2px; white-space: normal; }
