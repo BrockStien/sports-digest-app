@@ -617,7 +617,7 @@ export function digestFor(u: User, yesterday: Game[], today: Game[]): { title: s
 
 // ============================================================ group chat alerts
 // Each member chooses per group: every message ("all"), only @mentions, or off.
-export type ChatMsg = { id: number; group_id: string; user_id: string | null; thread: string; thread_title: string; body: string };
+export type ChatMsg = { id: number; group_id: string; user_id: string | null; thread: string; thread_title: string; body: string; app?: any };
 export type Member = { group_id: string; user_id: string; display_name: string; chat_notify: string };
 
 export function mentions(body: string, name: string): boolean {
@@ -638,15 +638,15 @@ export function chatAlertsFor(msgs: ChatMsg[], members: Member[], groupNames: Ma
       if (mem.chat_notify === "mentions" && !mentioned) continue;
       const key = `${mem.user_id}|${m.group_id}|${m.thread}`;
       const where = m.thread === "general" ? "" : `${m.thread_title.split(" · ")[0] || "Game"}: `;
-      const body = (where + m.body).slice(0, 180);
+      const body = (m.app?.body ? m.app.body : where + m.body).slice(0, 180);
       const prev = out.get(key);
       const group = groupNames.get(m.group_id) ?? "your group";
-      const author = name(m.group_id, m.user_id);
+      const author = m.app ? "🏆 Pick'em" : name(m.group_id, m.user_id);
       out.set(key, {
         user: mem.user_id, tag: `chat-${m.group_id}-${m.thread}`,
         url: `${appUrl}#chat/${m.group_id}/${m.thread}`,
         count: (prev?.count ?? 0) + 1, mentioned: (prev?.mentioned ?? false) || mentioned,
-        title: (prev?.mentioned || mentioned) ? `💬 ${author} mentioned you · ${group}` : `💬 ${author} · ${group}`,
+        title: m.app && !prev ? `${m.app.title ?? "🏆 Pick'em"} · ${group}` : (prev?.mentioned || mentioned) ? `💬 ${author} mentioned you · ${group}` : `💬 ${author} · ${group}`,
         body: prev ? `${prev.count + 1} new messages. Latest: ${body}` : body,
       });
     }
@@ -665,7 +665,7 @@ async function chatRun(d: Deps, phones: Map<string, any[]>, log: any, outbox: { 
   }
   const since = Number(meta.value) || 0;
   if (top <= since) return;
-  const { data: msgs } = await d.db.from("messages").select("id,group_id,user_id,thread,thread_title,body,deleted")
+  const { data: msgs } = await d.db.from("messages").select("id,group_id,user_id,thread,thread_title,body,deleted,app")
     .gt("id", since).order("id").limit(500);
   const live = (msgs ?? []).filter((m: any) => !m.deleted);
   const last = (msgs ?? []).at(-1)?.id ?? since;
@@ -714,14 +714,218 @@ async function pickemRun(d: Deps, log: any) {
       verdict = p => gradePick(p, game);
     } else if (/POSTPONED|CANCELED/.test(st.name ?? "") && d.now - start > 3 * 86400e3) verdict = () => "void";
     if (!verdict) continue;
-    const { data: picks } = await d.db.from("pickem_picks").select("group_id,user_id,team_id,updated_at")
+    const { data: picks } = await d.db.from("pickem_picks").select("group_id,user_id,team_id,team_name,matchup,updated_at")
       .eq("league", ev.league).eq("event_id", ev.event_id).is("result", null);
     const winner = (comp.competitors ?? []).find((c: any) => c.winner);
+    const graded: any[] = [];
     for (const p of (picks ?? []) as any[]) {
-      await d.db.from("pickem_picks").update({ result: verdict(p), winner_id: winner ? String(winner.id ?? winner.team?.id) : null, graded_at: new Date(d.now).toISOString() })
+      const result = verdict(p);
+      await d.db.from("pickem_picks").update({ result, winner_id: winner ? String(winner.id ?? winner.team?.id) : null, graded_at: new Date(d.now).toISOString() })
         .eq("group_id", p.group_id).eq("user_id", p.user_id).eq("league", ev.league).eq("event_id", ev.event_id);
+      graded.push({ ...p, result });
       log.graded = (log.graded ?? 0) + 1;
     }
+    // Lone pick that came through: tell the group.
+    if (winner && graded.length) {
+      try { await upsetPosts(d, ev, comp, graded); } catch (err) { log.errors.push(`pickem upset ${ev.event_id}: ${err}`); }
+    }
+  }
+  // Tiebreaker totals for finished games.
+  const { data: tbs } = await d.db.from("pickem_tiebreaks").select("league,event_id")
+    .is("actual", null).lt("starts_at", new Date(d.now - 2 * 3600e3).toISOString()).limit(200);
+  for (const ev of [...new Map(((tbs ?? []) as any[]).map(r => [`${r.league}|${r.event_id}`, r])).values()].slice(0, 10)) {
+    const path = LEAGUES[ev.league]?.path ?? (ev.league === "wnba" ? "basketball/wnba" : "");
+    if (!path) continue;
+    try {
+      const comp = (await d.fetchJSON(`${ESPN}/${path}/summary?event=${ev.event_id}`))?.header?.competitions?.[0];
+      const st = comp?.status?.type ?? {};
+      let actual: number | null = null;
+      if (st.state === "post" && st.completed !== false) actual = (comp.competitors ?? []).reduce((t: number, c: any) => t + (num(c.score) ?? 0), 0);
+      else if (/POSTPONED|CANCELED/.test(st.name ?? "") && d.now - Date.parse(comp.date) > 3 * 86400e3) actual = -1;   // no game: guesses don't count
+      if (actual !== null) await d.db.from("pickem_tiebreaks").update({ actual }).eq("league", ev.league).eq("event_id", ev.event_id);
+    } catch (err) { log.errors.push(`tiebreak ${ev.event_id}: ${err}`); }
+  }
+}
+
+// ============================================================ pick'em in the group chat
+// The app posts to each group's General chat (unless the owner turned it off): picks locking,
+// a lone pick that won, and Tuesday's weekly winner. Written as plain text too, for previews and alerts.
+type PickRow = { group_id: string; user_id: string; league: string; event_id: string; team_id: string; team_name: string; matchup: string; starts_at: string; result?: string | null };
+type Post = { title: string; body: string; lines?: string[]; action: "picks" | "results" | "board"; kind: string };
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const first = (n: string) => (n || "Someone").trim().split(/\s+/)[0];
+export function joinNames(ns: string[]) { return ns.length <= 1 ? (ns[0] ?? "") : ns.length === 2 ? `${ns[0]} and ${ns[1]}` : `${ns.slice(0, -1).join(", ")} and ${ns.at(-1)}`; }
+
+// One post for games that just locked in a group. Only games at least 2 people picked.
+export function lockPost(picks: PickRow[], names: Map<string, string>): Post | null {
+  const games = new Map<string, PickRow[]>();
+  for (const p of picks) games.set(`${p.league}:${p.event_id}`, [...(games.get(`${p.league}:${p.event_id}`) ?? []), p]);
+  const info = [...games.values()].filter(ps => ps.length >= 2).sort((a, b) => b.length - a.length).map(ps => {
+    const sides = new Map<string, PickRow[]>();
+    for (const p of ps) sides.set(p.team_id, [...(sides.get(p.team_id) ?? []), p]);
+    const ord = [...sides.values()].sort((a, b) => b.length - a.length);
+    const lone = ord.length === 2 && ord[1].length === 1 && ord[0].length >= 2 ? ord[1][0] : null;
+    const all = ps.length === 2 ? "both" : `all ${ps.length}`;
+    const split = ord.length === 1 ? `${all} took the ${ord[0][0].team_name}` : ord.map(x => `${x.length} took the ${x[0].team_name}`).join(", ");
+    return { matchup: ps[0].matchup, split, short: ord.length === 1 ? `${all} ${ord[0][0].team_name}` : ord.map(x => `${x.length} ${x[0].team_name}`).join(", "),
+      lone: lone ? `only ${first(names.get(lone.user_id) ?? "")} took the ${lone.team_name}` : "" };
+  });
+  if (!info.length) return null;
+  if (info.length === 1) {
+    const g = info[0];
+    return { kind: "lock", title: "🔒 Picks locked", body: `${g.matchup} picks are locked: ${g.split}.${g.lone ? ` ${g.lone[0].toUpperCase()}${g.lone.slice(1)}!` : ""}`, action: "results" };
+  }
+  const lines = info.map(g => `${g.matchup}: ${g.short}${g.lone ? ` (${g.lone})` : ""}`);
+  return { kind: "lock", title: "🔒 Picks locked", body: `${info.length} games just locked.`, lines: lines.length > 5 ? [...lines.slice(0, 5), `+${lines.length - 5} more`] : lines, action: "results" };
+}
+
+// A team only one person picked won, and at least two others picked against it.
+export function upsetPost(graded: PickRow[], winnerId: string, score: string, names: Map<string, string>): Post | null {
+  const w = graded.filter(p => p.team_id === winnerId && p.result === "win"), l = graded.filter(p => p.team_id !== winnerId && p.result === "loss");
+  if (w.length !== 1 || l.length < 2) return null;
+  const who = first(names.get(w[0].user_id) ?? "");
+  return { kind: "upset", title: "🎯 Upset alert", body: `${w[0].team_name} win ${score}. ${who} was the only one to pick them.`, action: "board" };
+}
+async function upsetPosts(d: Deps, ev: { league: string; event_id: string }, comp: any, graded: PickRow[]) {
+  const cs = comp.competitors ?? [], w = cs.find((c: any) => c.winner), o = cs.find((c: any) => c !== w);
+  if (!w || !o) return;
+  const winnerId = String(w.id ?? w.team?.id), score = `${num(w.score)}–${num(o.score)}`;
+  const byGroup = new Map<string, PickRow[]>();
+  for (const p of graded) byGroup.set(p.group_id, [...(byGroup.get(p.group_id) ?? []), { ...p, league: ev.league, event_id: ev.event_id }]);
+  const groups = await postingGroups(d, [...byGroup.keys()]);
+  for (const [gid, ps] of byGroup) {
+    if (!groups.has(gid)) continue;
+    const key = `pk:upset:${gid}:${ev.league}:${ev.event_id}`;
+    if ((await seenGet(d, [key])).has(key)) continue;
+    const post = upsetPost(ps, winnerId, score, await memberNames(d, gid));
+    if (post) await postToGroup(d, gid, post);
+    await seenSet(d, [{ key, value: "1" }]);
+  }
+}
+
+// Weekly winner, from picks in last week's Tuesday–Monday window (and the tiebreaker if tied).
+export type WeekRow = { user_id: string; wins: number; losses: number; guess?: number | null; actual?: number | null };
+export function weekPost(rows: WeekRow[], names: Map<string, string>, label: string, seasonBefore: Map<string, number>, seasonNow: { user_id: string; w: number; l: number }[]): Post | null {
+  const played = rows.filter(r => r.wins + r.losses > 0);
+  if (played.length < 2) return null;
+  const best = Math.max(...played.map(r => r.wins));
+  let top = played.filter(r => r.wins === best);
+  const nm = (u: string) => first(names.get(u) ?? "");
+  const rec = (r: WeekRow) => `${r.wins}–${r.losses}`;
+  let body: string;
+  if (top.length > 1) {
+    const withGuess = top.filter(r => r.guess != null && r.actual != null && r.actual >= 0);
+    if (withGuess.length) {
+      const off = (r: WeekRow) => Math.abs((r.guess as number) - (r.actual as number));
+      const closest = Math.min(...withGuess.map(off));
+      const tb = withGuess.filter(r => off(r) === closest);
+      body = `${joinNames(top.map(r => nm(r.user_id)))} ${top.length === 2 ? "both" : "all"} went ${rec(top[0])}. ` +
+        (tb.length === 1 ? `${nm(tb[0].user_id)} wins the tiebreaker (guessed ${tb[0].guess}, actual ${tb[0].actual}).` : `The tiebreaker was a tie too, so they share it.`);
+      top = tb;
+    } else body = `${joinNames(top.map(r => nm(r.user_id)))} tied at ${rec(top[0])}, so they share it.`;
+  } else body = `${nm(top[0].user_id)} went ${rec(top[0])}, best in the group.`;
+  // Season top 3 with places moved since before this week.
+  const order = (m: { user_id: string; w: number }[]) => [...m].sort((a, b) => b.w - a.w || (nm(a.user_id) < nm(b.user_id) ? -1 : 1)).map(x => x.user_id);
+  const nowOrder = order(seasonNow), beforeOrder = order(seasonNow.map(x => ({ user_id: x.user_id, w: seasonBefore.get(x.user_id) ?? 0 })));
+  const lines = seasonNow.filter(x => x.w + x.l > 0).length >= 2 ? nowOrder.slice(0, 3).map((u, i) => {
+    const x = seasonNow.find(s => s.user_id === u)!, was = beforeOrder.indexOf(u), mv = was < 0 ? "" : was > i ? ` ↑${was - i}` : was < i ? ` ↓${i - was}` : "";
+    return `${i + 1}. ${nm(u)} · ${x.w}–${x.l}${mv}`;
+  }) : undefined;
+  return { kind: "week", title: `🏆 ${label} winner${top.length > 1 ? "s" : ""}`, body, lines, action: "board" };
+}
+const chicagoDay = (ymd: string) => Date.parse(`${ymd}T12:00:00Z`);   // only for labels
+export function weekLabel(startYmd: string) {
+  const s = new Date(chicagoDay(startYmd)), e = new Date(chicagoDay(startYmd) + 6 * 86400e3);
+  const f = (d: Date, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o }).format(d);
+  return `Week of ${f(s, { month: "short", day: "numeric" })}–${f(e, s.getUTCMonth() === e.getUTCMonth() ? { day: "numeric" } : { month: "short", day: "numeric" })}`;
+}
+// Tuesday 00:00 in Chicago that starts the pick'em week containing t (matches pickem_week_start in the database).
+export function weekStart(t: number): { ymd: string; at: number } {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" })
+    .formatToParts(new Date(t)).map(x => [x.type, x.value]));
+  const back = ({ Tue: 0, Wed: 1, Thu: 2, Fri: 3, Sat: 4, Sun: 5, Mon: 6 } as any)[p.weekday];
+  const day = new Date(Date.UTC(+p.year, +p.month - 1, +p.day - back));
+  const ymd = day.toISOString().slice(0, 10);
+  // Chicago midnight = 05:00 or 06:00 UTC; find which by checking the hour there.
+  const at = [5, 6].map(h => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10), h))
+    .find(ms => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "2-digit", hourCycle: "h23" }).format(new Date(ms))) % 24 === 0) ?? Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10), 6);
+  return { ymd, at };
+}
+
+async function postingGroups(d: Deps, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const { data } = await d.db.from("groups").select("id,pickem").in("id", ids);
+  return new Set(((data ?? []) as any[]).filter(g => (g.pickem ?? {}).posts !== false).map(g => g.id));
+}
+async function memberNames(d: Deps, gid: string): Promise<Map<string, string>> {
+  const { data } = await d.db.from("group_members").select("user_id,display_name").eq("group_id", gid);
+  return new Map(((data ?? []) as any[]).map(m => [m.user_id, m.display_name]));
+}
+async function postToGroup(d: Deps, gid: string, post: Post) {
+  const text = [post.title.replace(/^\S+\s/, "") + ": " + post.body, ...(post.lines ?? [])].join("\n");
+  const { error } = await d.db.from("messages").insert({ group_id: gid, user_id: null, thread: "general", thread_title: "", body: text.slice(0, 1000),
+    app: { kind: post.kind, title: post.title, body: post.body, lines: post.lines ?? [], action: post.action } });
+  if (error) throw new Error(error.message);
+}
+
+async function socialRun(d: Deps, log: any) {
+  // 1) Games that started in the last 15 minutes: one "picks locked" post per group.
+  const { data: fresh, error } = await d.db.from("pickem_picks").select("group_id,user_id,league,event_id,team_id,team_name,matchup,starts_at")
+    .gt("starts_at", new Date(d.now - 15 * 60e3).toISOString()).lte("starts_at", new Date(d.now).toISOString()).limit(2000);
+  if (error) { if (!/does not exist|schema cache/i.test(error.message)) log.errors.push("pickem posts: " + error.message); return; }
+  const byGroup = new Map<string, PickRow[]>();
+  for (const p of (fresh ?? []) as PickRow[]) byGroup.set(p.group_id, [...(byGroup.get(p.group_id) ?? []), p]);
+  const posting = await postingGroups(d, [...byGroup.keys()]);
+  for (const [gid, ps] of byGroup) {
+    if (!posting.has(gid)) continue;
+    const keys = [...new Set(ps.map(p => `pk:lock:${gid}:${p.league}:${p.event_id}`))];
+    const seen = await seenGet(d, keys);
+    const todo = ps.filter(p => !seen.has(`pk:lock:${gid}:${p.league}:${p.event_id}`));
+    const counts = new Map<string, number>();
+    for (const p of todo) counts.set(`${p.league}:${p.event_id}`, (counts.get(`${p.league}:${p.event_id}`) ?? 0) + 1);
+    const ready = todo.filter(p => (counts.get(`${p.league}:${p.event_id}`) ?? 0) >= 2);
+    if (!ready.length) continue;
+    const post = lockPost(ready, await memberNames(d, gid));
+    if (post) { await postToGroup(d, gid, post); log.pkPosts = (log.pkPosts ?? 0) + 1; }
+    await seenSet(d, [...new Set(ready.map(p => `pk:lock:${gid}:${p.league}:${p.event_id}`))].map(key => ({ key, value: "1" })));
+  }
+
+  // 2) Tuesday from 9 AM (Chicago): last week's winner, once every pick is graded (or by Wednesday night regardless).
+  const cur = weekStart(d.now), prevAt = weekStart(cur.at - 3600e3);
+  const hrs = (d.now - cur.at) / 3600e3;
+  if (hrs < 9 || hrs > 48) return;
+  const { data: groups } = await d.db.from("groups").select("id,pickem");
+  for (const g of (groups ?? []) as any[]) {
+    const s = g.pickem ?? {};
+    if (s.posts === false || !((s.teams ?? []).length || (s.leagues ?? []).length)) continue;
+    const key = `pk:week:${g.id}:${prevAt.ymd}`;
+    if ((await seenGet(d, [key])).has(key)) continue;
+    const { data: wk } = await d.db.from("pickem_picks").select("user_id,result").eq("group_id", g.id)
+      .gte("starts_at", new Date(prevAt.at).toISOString()).lt("starts_at", new Date(cur.at).toISOString());
+    const rows = (wk ?? []) as any[];
+    if (rows.some(r => r.result == null) && hrs < 36) continue;   // wait for the last finals to be graded
+    const by = new Map<string, WeekRow>();
+    for (const r of rows) {
+      const x = by.get(r.user_id) ?? { user_id: r.user_id, wins: 0, losses: 0 };
+      if (r.result === "win") x.wins++; else if (r.result === "loss") x.losses++;
+      by.set(r.user_id, x);
+    }
+    const { data: tb } = await d.db.from("pickem_tiebreaks").select("user_id,guess,actual").eq("group_id", g.id).eq("week_start", prevAt.ymd);
+    for (const t of (tb ?? []) as any[]) { const x = by.get(t.user_id); if (x) { x.guess = t.guess; x.actual = t.actual; } }
+    // Season (since Aug 1) before and after this week, for the top-3 list.
+    const y = new Date(cur.at - 213 * 86400e3).getUTCFullYear();   // season year = year 7 months ago
+    const { data: season } = await d.db.from("pickem_picks").select("user_id,result,starts_at").eq("group_id", g.id)
+      .gte("starts_at", `${y}-08-01T05:00:00Z`).lt("starts_at", new Date(cur.at).toISOString()).in("result", ["win", "loss"]);
+    const sNow = new Map<string, { user_id: string; w: number; l: number }>(), sBefore = new Map<string, number>();
+    for (const r of (season ?? []) as any[]) {
+      const x = sNow.get(r.user_id) ?? { user_id: r.user_id, w: 0, l: 0 };
+      r.result === "win" ? x.w++ : x.l++;
+      sNow.set(r.user_id, x);
+      if (r.result === "win" && Date.parse(r.starts_at) < prevAt.at) sBefore.set(r.user_id, (sBefore.get(r.user_id) ?? 0) + 1);
+    }
+    const post = weekPost([...by.values()], await memberNames(d, g.id), weekLabel(prevAt.ymd), sBefore, [...sNow.values()]);
+    if (post) { await postToGroup(d, g.id, post); log.pkPosts = (log.pkPosts ?? 0) + 1; }
+    await seenSet(d, [{ key, value: "1" }]);
   }
 }
 
@@ -759,6 +963,7 @@ export async function run(d: Deps) {
   const chatOutbox: { userId: string; payload: any; ttl: number }[] = [];
   try { await chatRun(d, phones, log, chatOutbox); } catch (err) { log.errors.push("chat: " + err); }
   if (new Date(d.now).getUTCMinutes() % 5 === 2) { try { await pickemRun(d, log); } catch (err) { log.errors.push("pickem: " + err); } }
+  try { await socialRun(d, log); } catch (err) { log.errors.push("pickem posts: " + err); }
   const sendTo = async (userId: string, payload: any, opts: { TTL: number; urgency: string; topic?: string }, dead: string[]) => {
     for (const ph of phones.get(userId) ?? []) {
       try { await d.send(ph, JSON.stringify(payload), opts); log.sent++; }

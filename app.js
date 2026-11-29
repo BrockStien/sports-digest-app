@@ -1224,6 +1224,22 @@
   const PK_LEAGUES = [["nfl", "Every NFL game, by week"], ["cfb", "College football: Top 25 games, by week"], ["nba", "Every NBA game"], ["nhl", "Every NHL game"], ["mlb", "Every MLB game"], ["cbb", "College basketball: games with a Top 25 team"]];
   const pkDay = ms => { const d = new Date(ms); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`; };
   // NFL and college football go by ESPN's week ("Week 10"); other leagues by the next 7 days.
+  // Pick'em week = Tuesday through Monday in Chicago (matches the leaderboard and the weekly winner post).
+  function pkWeekStart(t = Date.now()) {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" })
+      .formatToParts(new Date(t)).map(x => [x.type, x.value]));
+    const back = { Tue: 0, Wed: 1, Thu: 2, Fri: 3, Sat: 4, Sun: 5, Mon: 6 }[p.weekday];
+    const ymd = new Date(Date.UTC(+p.year, +p.month - 1, +p.day - back)).toISOString().slice(0, 10);
+    const at = [5, 6].map(h => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10), h))
+      .find(ms => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "2-digit", hourCycle: "h23" }).format(new Date(ms))) % 24 === 0) || Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10), 6);
+    return { ymd, at };
+  }
+  const AV_COLORS = ["#e67e22", "#16a085", "#8e44ad", "#1f5fbf", "#c0392b", "#2c3e50", "#d35400", "#27ae60"];
+  const avatar = (uid, name) => {
+    let h = 0; for (const c of String(uid)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return `<span class="av" style="background:${AV_COLORS[h % AV_COLORS.length]}" title="${esc(name)}">${esc((name || "?").trim().charAt(0).toUpperCase())}</span>`;
+  };
+  const TB_DEFAULT = { nfl: 45, cfb: 52, nba: 225, wnba: 165, cbb: 140, nhl: 6, mlb: 9 };
   const PK_WEEKLY = { nfl: { max: { 1: 4, 2: 18, 3: 5 } }, cfb: { max: { 2: 16, 3: 1 } } };
   const SEASON_TYPE = { 1: "Preseason", 2: "", 3: "Playoffs" };
   async function pkGames(settings, sel = {}) {
@@ -1288,7 +1304,8 @@
       sb.from("pickem_picks").select("*").eq("group_id", g.id).gt("starts_at", new Date(Date.now() - 8 * 864e5).toISOString()).then(x => x.data || []),
       sb.rpc("pickem_board", { g: g.id }).then(x => x.data || []),
       loadMembers(g.id),
-    ]);
+      sb.from("pickem_tiebreaks").select("*").eq("group_id", g.id).eq("week_start", pkWeekStart().ymd).then(x => x.data || []),
+    ]).then(r => { pk.tiebreaks = r[4]; return r; });
     Object.assign(pk, { games: games.games, weekly: games.weekly, picks, board, at: Date.now() });
     if (state.chat.thread === "pickem" && state.chat.groupId === g.id) paintPickem(g);
   }
@@ -1310,7 +1327,7 @@
       box.innerHTML = rows.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th><th>Week</th><th>Season</th><th>%</th></tr></thead><tbody>
         ${rows.map((x, i) => `<tr class="${x.user_id === me() ? "mine" : ""}"><td class="tm"><span class="rk">${i + 1}</span>${i === 0 && x.sw > 0 ? "👑 " : ""}${esc(x.name)}</td>
           <td>${x.ww}-${x.wl}</td><td><b>${x.sw}-${x.sl}</b>${x.sp ? `-${x.sp}` : ""}</td><td>${x.sw + x.sl ? Math.round(100 * x.sw / (x.sw + x.sl)) + "%" : "—"}</td></tr>`).join("")}
-        </tbody></table></section><p class="small muted center">Week = Monday to Sunday. Season = since August 1. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`;
+        </tbody></table></section><p class="small muted center">Week = Tuesday to Monday (so Monday night counts). Season = since August 1. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`;
     } else if (pk.view === "results") {
       const done = pk.picks.filter(p => p.starts_at <= new Date().toISOString());
       const byGame = new Map();
@@ -1323,6 +1340,23 @@
         <p class="small muted center">✅ right · ❌ wrong · ➖ tie · 🚫 picked after the start · ⏳ waiting for the final</p>` : `<div class="empty">No finished picks in the last week.</div>`;
     } else {
       const nameOfM = id => (state.chat.members.find(m => m.user_id === id) || {}).display_name || "Former member";
+      // Once a game starts: how the group split, who's on each side, and a tag for a lone pick.
+      const pkSplit = (gm, ps, nm) => {
+        const side = t => ps.filter(p => p.team_id === t.id);
+        const a = side(gm.away), h = side(gm.home), n = a.length + h.length;
+        if (!n) return "";
+        const who = list => list.length ? `<span class="pk-avs">${list.slice(0, 6).map(p => avatar(p.user_id, nm(p.user_id))).join("")}</span>` : "";
+        const label = list => list.map(p => p.user_id === me() ? "You" : nm(p.user_id).split(" ")[0]).slice(0, 3).join(", ") + (list.length > 3 ? ` +${list.length - 3}` : "");
+        const lone = a.length === 1 && h.length >= 2 ? a[0] : h.length === 1 && a.length >= 2 ? h[0] : null;
+        const loneTeam = lone ? (lone.team_id === gm.away.id ? gm.away : gm.home) : null;
+        const won = gm.state === "post" && loneTeam && loneTeam.winner;
+        return `<div class="pk-split" aria-label="${a.length} picked ${esc(gm.away.name)}, ${h.length} picked ${esc(gm.home.name)}">
+          <div class="pk-bar"><i class="aw" style="width:${100 * a.length / n}%"></i><i class="hm" style="width:${100 * h.length / n}%"></i></div>
+          <div class="pk-sidewho"><span>${who(a)}${a.length ? `<b>${a.length}</b> ${esc(label(a))}` : `<span class="muted">nobody</span>`}</span>
+            <span>${h.length ? `<b>${h.length}</b> ${esc(label(h))}` : `<span class="muted">nobody</span>`}${who(h)}</span></div>
+          ${lone ? `<span class="pk-lone ${won ? "won" : ""}">${won ? "🎯 Called it" : "🐺 Lone wolf"}: only ${lone.user_id === me() ? "you" : esc(nm(lone.user_id).split(" ")[0])} took the ${esc(loneTeam.name)}</span>` : ""}
+        </div>`;
+      };
       const card = (gm, showDay = true) => {
         const k = gm.key, my = mine.get(k), locked = gm.state !== "pre" || +gm.start <= Date.now();
         const side = t => {
@@ -1335,13 +1369,13 @@
               <span>${t.rank ? `<span class="small muted">#${t.rank}</span> ` : ""}${esc(t.name)}</span>${gm.state !== "pre" ? `<b>${esc(t.score ?? "")}</b>` : ""}</button>
             ${picked ? `<span class="pk-check">✓</span>` : ""}</div>`;
         };
-        const others = locked ? (all.get(k) || []).filter(p => p.user_id !== me()) : [];
+        const everyone = locked ? (all.get(k) || []) : [];
         const when = gm.state === "in" ? `<span class="live">● ${esc(gm.detail)}</span>` : gm.state === "post" ? esc(gm.detail || "Final") : esc(gm.tbd ? "Time TBD" : timeIn(gm.start, s.timezone));
         return `<section class="card pk-game">
           <div class="pk-meta small muted">${showDay ? `${esc(LEAGUE[gm.league].name)} · ${esc(day(gm.start))} · ` : ""}${when}${gm.tv ? " · " + esc(gm.tv) : ""}${locked ? " · 🔒" : ""}
             <button type="button" class="pk-preview" data-open-game="${esc(gm.key)}">📊 ${gm.state === "pre" ? "Preview" : "Stats"}</button></div>
           <div class="pk-sides">${side(gm.away)}<span class="pk-at">@</span>${side(gm.home)}</div>
-          ${others.length ? `<div class="small muted pk-others">${others.map(p => `${esc(nameOfM(p.user_id))}: ${esc(p.team_name)}`).join(" · ")}</div>` : ""}
+          ${everyone.length >= 2 || (everyone.length === 1 && everyone[0].user_id !== me()) ? pkSplit(gm, everyone, nameOfM) : ""}
           ${!locked && !my ? `<div class="small muted pk-others">Tap a name to pick · tap a logo for team stats</div>` : ""}
         </section>`;
       };
@@ -1364,6 +1398,7 @@
         </div>${w.failed ? `<div class="empty">Couldn't load this week. Tap ↻ to try again.</div>` : list || `<div class="empty">No games this week.</div>`}`);
       }
       if (pk.games.length) blocks.push(`${Object.keys(pk.weekly || {}).length ? `<div class="pk-week"><div class="pk-week-t"><b>Next 7 days</b><div class="small muted">Your other picked teams and leagues</div></div></div>` : ""}${pk.games.map(gm => card(gm)).join("")}`);
+      blocks.push(pkTiebreakHtml(pk));
       box.innerHTML = blocks.length ? blocks.join("") + `<p class="small muted center">Tap a team's name to pick it, or its logo for team stats. Picks lock when each game starts, and everyone's picks show once it begins.</p>${ownerLink}`
         : `<div class="empty">No games in the next 7 days.</div>${ownerLink}`;
       box.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => {
@@ -1373,8 +1408,60 @@
         loadPickem(g);
       });
       box.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => makePick(g, b.dataset.pick, b.dataset.teamId));
+      wireTiebreak(g, box);
     }
     const su = document.getElementById("pkSetup"); if (su) su.onclick = () => { pk.setup = true; paintPickem(g); };
+  }
+  // Weekly tiebreaker: total points in the week's last game (Tuesday–Monday). Used only if the week ends in a tie.
+  function pkTiebreakGame(pk) {
+    const w = pkWeekStart(), end = w.at + 7 * 864e5;
+    const all = [...pk.games, ...Object.values(pk.weekly || {}).flatMap(x => x.games)].filter(gm => TB_DEFAULT[gm.league] && +gm.start >= w.at && +gm.start < end && !gm.tbd);
+    return all.sort((a, b) => +b.start - +a.start || String(b.key).localeCompare(String(a.key)))[0] || null;
+  }
+  function pkTiebreakHtml(pk) {
+    const gm = pkTiebreakGame(pk);
+    if (!gm) return "";
+    const tbs = pk.tiebreaks || [], mine = tbs.find(t => t.user_id === me());
+    const locked = +gm.start <= Date.now() || gm.state !== "pre";
+    const val = pk.tbDraft != null ? pk.tbDraft : mine && mine.event_id === gm.key.split(":")[1] ? mine.guess : null;
+    const shown = val != null ? val : TB_DEFAULT[gm.league];
+    const total = gm.state !== "pre" ? (+gm.away.score || 0) + (+gm.home.score || 0) : null;
+    const nm = id => id === me() ? "You" : ((state.chat.members.find(m => m.user_id === id) || {}).display_name || "Former member").split(" ")[0];
+    const others = locked ? tbs.filter(t => t.event_id === gm.key.split(":")[1]).sort((a, b) => a.guess - b.guess) : [];
+    return `<section class="card pk-tb" data-tb="${esc(gm.key)}">
+      <div class="card-head">Tiebreaker<span>Week of ${esc(new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" }).format(new Date(pkWeekStart().ymd + "T12:00:00Z")))}</span></div>
+      <div class="pk-tb-body">
+        <div class="pk-tb-q">Total points in ${esc(gm.away.name)} @ ${esc(gm.home.name)}?</div>
+        <div class="small muted">${esc(LEAGUE[gm.league].name)} · ${esc(new Intl.DateTimeFormat("en-US", { timeZone: state.sub.timezone, weekday: "short" }).format(gm.start))} ${esc(timeIn(gm.start, state.sub.timezone))}. Only used if the week ends in a tie; closest guess wins.</div>
+        ${locked ? `<div class="pk-tb-locked">🔒 ${mine ? `Your guess: <b>${mine.guess}</b>` : "You didn't guess this week"}${total != null ? ` · ${gm.state === "post" ? "Final" : "So far"}: <b>${total}</b>` : ""}</div>
+            ${others.length ? `<div class="pk-tb-all">${others.map(t => `<span class="pk-chip">${esc(nm(t.user_id))}: ${t.guess}</span>`).join("")}</div>` : ""}`
+          : `<div class="pk-stepper"><button type="button" class="icon-btn" data-tb-step="-1" aria-label="Lower">−</button>
+              <input type="number" inputmode="numeric" min="0" max="400" id="tbVal" value="${shown}" aria-label="Your total points guess">
+              <button type="button" class="icon-btn" data-tb-step="1" aria-label="Higher">+</button>
+              <span class="small muted" id="tbState">${val != null ? "Saved ✓" : "Not set yet"}</span></div>`}
+      </div></section>`;
+  }
+  function wireTiebreak(g, box) {
+    const card = box.querySelector("[data-tb]"), input = card && card.querySelector("#tbVal");
+    if (!input) return;
+    const pk = state.pk, gm = pkTiebreakGame(pk);
+    if (!gm) return;
+    let timer = null;
+    const save = () => {
+      clearTimeout(timer);
+      const st = card.querySelector("#tbState"); st.textContent = "Saving…";
+      timer = setTimeout(async () => {
+        const v = Math.max(0, Math.min(400, Math.round(+input.value || 0)));
+        input.value = v;
+        const [lg, ev] = gm.key.split(":");
+        const { error } = await sb.rpc("set_tiebreak", { g: g.id, lg, ev, matchup: `${gm.away.name} @ ${gm.home.name}`, starts: new Date(gm.start).toISOString(), guess: v });
+        if (error) { st.textContent = ""; toast(error.message || "Couldn't save your guess"); return; }
+        pk.tiebreaks = [...(pk.tiebreaks || []).filter(t => t.user_id !== me()), { user_id: me(), event_id: ev, league: lg, guess: v }];
+        pk.tbDraft = null; st.textContent = "Saved ✓";
+      }, 600);
+    };
+    card.querySelectorAll("[data-tb-step]").forEach(b => b.onclick = () => { input.value = Math.max(0, Math.min(400, (+input.value || 0) + +b.dataset.tbStep)); pk.tbDraft = +input.value; save(); });
+    input.onchange = () => { pk.tbDraft = +input.value; save(); };
   }
   async function makePick(g, key, teamId) {
     const pk = state.pk, gm = [...pk.games, ...Object.values(pk.weekly || {}).flatMap(w => w.games)].find(x => x.key === key);
@@ -1406,6 +1493,8 @@
         : `<p class="small muted">Add favorite teams in My Teams to choose them here.</p>`}
       <div class="subhead">Whole leagues</div>
       ${PK_LEAGUES.map(([k, l]) => `<label class="inv-team"><input type="checkbox" data-pk-league="${k}" ${(cur.leagues || []).includes(k) ? "checked" : ""}> ${esc(l)}</label>`).join("")}
+      <div class="subhead">Group chat</div>
+      <label class="inv-team"><input type="checkbox" id="pkPosts" ${cur.posts === false ? "" : "checked"}> <span>Post Pick'em updates in the chat<br><span class="small muted">When picks lock, when a lone pick wins, and Tuesday's weekly winner</span></span></label>
       <button type="button" class="btn primary block" id="pkSave">Save</button>
       ${fresh ? "" : `<button type="button" class="btn link block" id="pkCancel">Cancel</button>`}
     </section>`;
@@ -1413,6 +1502,7 @@
       const settings = {
         teams: [...box.querySelectorAll("[data-pk-team]")].filter(c => c.checked).map(c => { const [league, id] = c.dataset.pkTeam.split(":"); return { league, id, name: c.dataset.name }; }),
         leagues: [...box.querySelectorAll("[data-pk-league]")].filter(c => c.checked).map(c => c.dataset.pkLeague),
+        posts: box.querySelector("#pkPosts").checked,
       };
       if (!settings.teams.length && !settings.leagues.length) { toast("Pick at least one team or league"); return; }
       const { error } = await sb.rpc("set_pickem", { g: g.id, settings });
@@ -2359,7 +2449,7 @@
     state.chat.ok = true;
     const groups = (data || []).filter(r => r.groups).map(r => ({ ...r.groups, my: r }));
     if (groups.length) {
-      const { data: recent } = await sb.from("messages").select("group_id, user_id, body, deleted, thread_title, created_at")
+      const { data: recent } = await sb.from("messages").select("group_id, user_id, body, deleted, thread_title, created_at, app")
         .in("group_id", groups.map(g => g.id)).order("created_at", { ascending: false }).limit(200);
       for (const g of groups) {
         const mine = (recent || []).filter(m => m.group_id === g.id);
@@ -2411,7 +2501,7 @@
       ${groups.length ? `<section class="card">${groups.map(g => `
         <button type="button" class="grouprow" data-group="${esc(g.id)}">
           <div class="gr-main"><div class="gr-name">${g.unread ? '<span class="dot" aria-label="New messages"></span>' : ""}${esc(g.name)}</div>
-            <div class="gr-last">${g.last ? (g.last.deleted ? "<em>Message deleted</em>" : esc((g.last.thread_title ? g.last.thread_title + ": " : "") + g.last.body)) : "No messages yet"}</div></div>
+            <div class="gr-last">${g.last ? (g.last.deleted ? "<em>Message deleted</em>" : esc(g.last.app && g.last.app.body ? "🏆 " + g.last.app.body : (g.last.thread_title ? g.last.thread_title + ": " : "") + g.last.body)) : "No messages yet"}</div></div>
           <div class="gr-time">${g.last ? esc(chatTime(g.last.created_at)) : ""}</div>
         </button>`).join("")}</section>`
         : `<div class="empty">Chat with friends about your games.<br>Make a group and share the invite link.</div>`}
@@ -2491,7 +2581,7 @@
     await loadMembers(id);
     paintSettings(g);
     const paintThreads = async () => {
-      const { data } = await sb.from("messages").select("thread, thread_title, body, deleted, user_id, created_at")
+      const { data } = await sb.from("messages").select("thread, thread_title, body, deleted, user_id, created_at, app")
         .eq("group_id", id).order("created_at", { ascending: false }).limit(300);
       const box = document.getElementById("threads");
       if (!box || state.chat.groupId !== id || state.chat.thread) return;
@@ -2501,7 +2591,7 @@
       box.innerHTML = `<section class="card">${[...byThread.entries()].map(([t, m]) => `
         <button type="button" class="grouprow" data-thread="${esc(t)}" data-title="${esc(m ? m.thread_title : "")}">
           <div class="gr-main"><div class="gr-name">${m && m.user_id !== me() && new Date(m.created_at) > unreadSince ? '<span class="dot"></span>' : ""}${t === "general" ? "💬 General" : "🏟 " + esc(threadLabel(t, m && m.thread_title))}</div>
-            <div class="gr-last">${m ? (m.deleted ? "<em>Message deleted</em>" : esc(nameOf(m.user_id) + ": " + m.body)) : "Say hi to the group"}</div></div>
+            <div class="gr-last">${m ? (m.deleted ? "<em>Message deleted</em>" : esc((m.app ? "🏆 Pick'em" : nameOf(m.user_id)) + ": " + (m.app && m.app.body ? m.app.body : m.body))) : "Say hi to the group"}</div></div>
           <div class="gr-time">${m ? esc(chatTime(m.created_at)) : ""}</div>
         </button>`).join("")}</section>`;
       box.querySelectorAll("[data-thread]").forEach(b => b.onclick = () => openGroup(id, b.dataset.thread, b.dataset.title));
@@ -2606,7 +2696,7 @@
     document.getElementById("back").onclick = () => { if (state.chatFrom) return backToFrom(); state.chat.thread = null; renderGroup(); };
     let lastIds = "";
     const paint = async (scroll) => {
-      const { data, error } = await sb.from("messages").select("id, user_id, body, deleted, created_at")
+      const { data, error } = await sb.from("messages").select("id, user_id, body, deleted, created_at, app")
         .eq("group_id", id).eq("thread", thread).order("created_at", { ascending: false }).limit(200);
       const box = document.getElementById("msgs");
       if (!box || state.chat.thread !== thread || state.chat.groupId !== id) return;
@@ -2617,7 +2707,16 @@
       const nearBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
       lastIds = sig;
       const owner = g.my.role === "owner";
+      const ACT = { picks: "Make picks ›", results: "See picks ›", board: "Leaderboard ›" };
       box.innerHTML = list.length ? list.map(m => {
+        if (m.app && !m.deleted) {   // written by the app (Pick'em): a blue card, not a friend's bubble
+          const a = m.app;
+          return `<div class="msg app"><div class="app-post">
+            <div class="by">${esc(a.title || "🏆 Pick'em")}</div><div>${esc(a.body || m.body)}</div>
+            ${(a.lines || []).length ? `<div class="app-lines">${a.lines.map(l => `<div>${esc(l)}</div>`).join("")}</div>` : ""}
+            ${ACT[a.action] ? `<button type="button" class="btn link small app-act" data-app-act="${esc(a.action)}">${ACT[a.action]}</button>` : ""}
+          </div><div class="when">${esc(chatTime(m.created_at))}</div></div>`;
+        }
         const mine = m.user_id === me();
         const canDelete = !m.deleted && (mine || owner);
         return `<div class="msg ${mine ? "mine" : ""}">
@@ -2625,7 +2724,13 @@
           <div class="bubble ${m.deleted ? "deleted" : ""}" ${canDelete ? `data-del="${m.id}" role="button" tabindex="0" title="Tap to delete"` : ""}>${m.deleted ? "Message deleted" : chatText(m.body)}</div>
           <div class="when">${esc(chatTime(m.created_at))}</div></div>`;
       }).join("") : `<div class="empty">No messages yet. Start the conversation!</div>`;
-      box.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      box.querySelectorAll("[data-app-act]").forEach(b => b.onclick = e => {
+        e.stopPropagation();
+        const v = b.dataset.appAct;
+        state.pk = { groupId: id, view: v === "board" ? "board" : v === "results" ? "results" : "picks", setup: false };
+        openGroup(id, "pickem");
+      });
+      box.querySelectorAll(".bubble[data-del]").forEach(b => b.onclick = async () => {
         if (!confirm("Delete this message?")) return;
         const { error } = await sb.from("messages").update({ deleted: true }).eq("id", +b.dataset.del);
         if (error) return toast(error.message);
