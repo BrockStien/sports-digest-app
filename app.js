@@ -965,9 +965,11 @@
       const sh = document.querySelector("#view .sticky-head.can-compact");
       if (!sh) return null;
       if (!sh.classList.contains("compact")) sh.dataset.full = sh.offsetHeight;
-      const full = +sh.dataset.full, want = y > full - 104;
+      // Switch once the page has scrolled far enough that the compact header ends where the content starts.
+      const full = +sh.dataset.full, want = y > full - (+sh.dataset.ch || 104);
       if (want !== sh.classList.contains("compact")) {
         sh.classList.toggle("compact", want);
+        if (want) sh.dataset.ch = sh.offsetHeight;
         sh.style.marginBottom = want ? Math.max(0, full - sh.offsetHeight) + "px" : "";
       }
       return full;
@@ -2001,7 +2003,7 @@
     const sc = state.sched;
     if (!sc.inited) { sc.view = store.get("schedView") === "standings" ? "standings" : "schedule"; sc.inited = true; }
     document.getElementById("view").innerHTML = `
-      <div class="sticky-head">
+      <div class="sticky-head can-compact sched-head" data-ch="59">
       <header class="top static">
         <div><div class="kicker">My teams</div><h1>${sc.view === "standings" ? "Standings" : "Schedule"}</h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
@@ -2023,6 +2025,7 @@
       paintSched();
       if (stale(sc.at)) loadSchedules();
     }
+    refreshHead();
   }
 
   function paintSched() {

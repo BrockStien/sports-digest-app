@@ -589,3 +589,8 @@ body.hdr-hide .sched-card > .card-head, body.hdr-hide .league-sec[open] > summar
 #view .sticky-head.compact .bar > .seg button { padding: 7px 9px; font-size: 13px; }
 @media (max-width: 350px) { #view .sticky-head.compact .bar > .seg button { padding: 7px 6px; font-size: 12px; } }
 @media (max-width: 350px) { #view .sticky-head.compact .pk-word { display: none; } }
+
+/* Schedule, partway down: one line, the Upcoming/Standings switch + refresh (the switch already says which page). */
+#view .sticky-head.sched-head.compact { grid-template-columns: 1fr auto; grid-template-areas: "seg ref"; }
+#view .sticky-head.sched-head.compact header > div { display: none; }
+#view .sticky-head.sched-head.compact > .seg.wide { grid-area: seg; }
