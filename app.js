@@ -1252,7 +1252,7 @@
   // Which week a pick counts toward. NFL and college football: the league's official week ("2026-2-13").
   // Everything else: the Tuesday–Monday week, by its Tuesday ("2026-11-24").
   const pkWeekly = pk => PK_WEEKLY[pk.contest] && (pk.weekly || {})[pk.contest];
-  const pkPeriod = pk => { const w = pkWeekly(pk); return w && w.week ? `${w.year}-${w.type}-${w.week}` : pkWeekStart().ymd; };
+  const pkPeriod = pk => { const w = pkWeekly(pk); return w && w.week ? `${w.year}-${w.type}-${w.week}` : (pk.cal && pk.cal.ymd) || pkWeekStart().ymd; };
   const pkPeriodOf = (pk, gm) => { const w = pkWeekly(pk); return w && w.games.some(x => x.key === gm.key) ? `${w.year}-${w.type}-${w.week}` : pkWeekStart(+gm.start).ymd; };
   const NFL_POST = { 1: "Wild Card weekend", 2: "Divisional round", 3: "Championship weekend", 4: "Pro Bowl week", 5: "Super Bowl week" };
   function pkPeriodLabel(pk) {
@@ -1261,12 +1261,20 @@
       if (w.type === 3) return pk.contest === "nfl" ? NFL_POST[w.week] || `Playoffs · Week ${w.week}` : "Bowl season";
       return `${w.type === 1 ? "Preseason " : ""}Week ${w.week}`;
     }
-    return "Week of " + new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" }).format(new Date(pkWeekStart().ymd + "T12:00:00Z"));
+    return pkCalLabel((pk.cal && pk.cal.ymd) || pkWeekStart().ymd);
   }
+  function pkCalLabel(ymd) {
+    const f = (t, o) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o }).format(new Date(t));
+    const a = Date.parse(ymd + "T12:00:00Z"), b = a + 6 * 864e5;
+    return `Week of ${f(a, { month: "short", day: "numeric" })}–${f(b, new Date(a).getUTCMonth() === new Date(b).getUTCMonth() ? { day: "numeric" } : { month: "short", day: "numeric" })}`;
+  }
+  // sel.cal = a Tuesday–Monday week (0 = this week, -1 = last week, 1 = next week); without it, the next 7 days.
   async function pkGames(settings, sel = {}) {
-    const now = Date.now(), until = now + 7 * 864e5, out = new Map(), weekly = {};
+    const now = Date.now(), out = new Map(), weekly = {};
+    const cal = sel.cal == null ? null : (() => { const w = pkWeekStart(pkWeekStart().at + sel.cal * 7 * 864e5 + 36e5 * 12); return { off: sel.cal, ymd: w.ymd, at: w.at, end: pkWeekStart(w.at + 8 * 864e5).at }; })();
+    const from = cal ? cal.at : now - 864e5, until = cal ? cal.end : now + 7 * 864e5;
     const keep = g => g.start && !g.postponed && g.home.id && g.away.id;
-    const soon = g => +g.start > now - 864e5 && +g.start < until;
+    const soon = g => +g.start >= from && +g.start < until;
     const ranked = (lg, g) => !(lg === "cfb" || lg === "cbb") || g.home.rank || g.away.rank;
     const jobs = [];
     for (const lg of settings.leagues || []) {
@@ -1286,14 +1294,14 @@
     for (const lg of settings.leagues || []) {
       if (!LEAGUE[lg] || PK_WEEKLY[lg]) continue;
       for (let i = 0; i <= 7; i++) {
-        const q = new URLSearchParams({ ...(LEAGUE[lg].params || {}), dates: pkDay(now + i * 864e5) });
+        const q = new URLSearchParams({ ...(LEAGUE[lg].params || {}), dates: pkDay((cal ? cal.at + 6 * 36e5 : now) + i * 864e5) });
         jobs.push(getJSON(`${ESPN}/${LEAGUE[lg].path}/scoreboard?${q}`).then(d => (d.events || []).map(e => parseGame(e, lg)).filter(keep).filter(soon)
           .filter(g => ranked(lg, g)).forEach(g => out.set(g.key, g))).catch(() => {}));
       }
     }
     await Promise.all(jobs);
     for (const w of Object.values(weekly)) for (const g of w.games) out.delete(g.key);
-    return { weekly, games: [...out.values()].sort((a, b) => a.start - b.start) };
+    return { weekly, cal, games: [...out.values()].sort((a, b) => a.start - b.start) };
   }
   async function renderPickem(g) {
     stopLive();
@@ -1316,7 +1324,7 @@
     };
     document.querySelectorAll("[data-contest]").forEach(b => b.onclick = () => {
       if (b.dataset.contest === pk.contest && !pk.setup) return;
-      Object.assign(pk, { contest: b.dataset.contest, setup: false, at: 0, tbDraft: null, games: [], weekly: {}, picks: [], board: [], tiebreaks: [] });
+      Object.assign(pk, { contest: b.dataset.contest, setup: false, at: 0, tbDraft: null, calOff: 0, cal: null, games: [], weekly: {}, picks: [], board: [], tiebreaks: [] });
       renderPickem(g); window.scrollTo(0, 0);
     });
     // A tab always shows that view, so it also closes "Choose which games count" (same as Cancel).
@@ -1332,19 +1340,20 @@
     const pk = state.pk;
     const r = document.getElementById("refresh"); if (r) r.classList.add("spin");
     const c = pk.contest, settings = pkSettingsFor(g.pickem || {}, c);
-    const [games, picks] = await Promise.all([
-      c ? pkGames(settings, pk.weekSel || {}) : Promise.resolve({ weekly: {}, games: [] }),
-      sb.from("pickem_picks").select("*").eq("group_id", g.id).eq("contest", c).gt("starts_at", new Date(Date.now() - 8 * 864e5).toISOString()).then(x => x.data || []),
+    const [games] = await Promise.all([
+      c ? pkGames(settings, PK_WEEKLY[c] ? (pk.weekSel || {}) : { cal: pk.calOff || 0 }) : Promise.resolve({ weekly: {}, games: [] }),
       loadMembers(g.id),
     ]);
     // The leaderboard's "Week" and the tiebreaker follow the week on screen (official week for NFL / college football).
-    const period = pkPeriod({ contest: c, weekly: games.weekly });
-    const [board, tbs] = await Promise.all([
+    const period = pkPeriod({ contest: c, weekly: games.weekly, cal: games.cal });
+    const [picks, board, tbs] = await Promise.all([
+      sb.from("pickem_picks").select("*").eq("group_id", g.id).eq("contest", c)
+        .or(`starts_at.gt.${new Date(Date.now() - 8 * 864e5).toISOString()},period.eq.${period}`).then(x => x.data || []),
       sb.rpc("pickem_board", { g: g.id, contest: c, period }).then(x => x.data || []),
       sb.from("pickem_tiebreaks").select("*").eq("group_id", g.id).eq("contest", c).eq("period", period).then(x => x.data || []),
     ]);
     if (pk !== state.pk || pk.contest !== c) return;   // switched to another Pick'em while this loaded
-    Object.assign(pk, { games: games.games, weekly: games.weekly, picks, board, tiebreaks: tbs, at: Date.now() });
+    Object.assign(pk, { games: games.games, weekly: games.weekly, cal: games.cal, picks, board, tiebreaks: tbs, at: Date.now() });
     if (state.chat.thread === "pickem" && state.chat.groupId === g.id) paintPickem(g);
   }
   function paintPickem(g) {
@@ -1365,7 +1374,7 @@
       box.innerHTML = rows.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th><th>Week</th><th>Season</th><th>%</th></tr></thead><tbody>
         ${rows.map((x, i) => `<tr class="${x.user_id === me() ? "mine" : ""}"><td class="tm"><span class="rk">${i + 1}</span>${i === 0 && x.sw > 0 ? "👑 " : ""}${esc(x.name)}</td>
           <td>${x.ww}-${x.wl}</td><td><b>${x.sw}-${x.sl}</b>${x.sp ? `-${x.sp}` : ""}</td><td>${x.sw + x.sl ? Math.round(100 * x.sw / (x.sw + x.sl)) + "%" : "—"}</td></tr>`).join("")}
-        </tbody></table></section><p class="small muted center">${pkWeekly(pk) ? `Week = ${esc((LEAGUE[pk.contest] || {}).name || "")} ${esc(pkPeriodLabel(pk))}, the week shown in Make picks.` : "Week = Tuesday to Monday (so Monday night counts)."} Season = since August 1. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`;
+        </tbody></table></section><p class="small muted center">${pkWeekly(pk) ? `Week = ${esc((LEAGUE[pk.contest] || {}).name || "")} ${esc(pkPeriodLabel(pk))}, the week shown in Make picks.` : `Week = ${esc(pkCalLabel((pk.cal && pk.cal.ymd) || pkWeekStart().ymd).replace("Week of ", ""))}, the week shown in Make picks (Tuesday to Monday).`} Season = since August 1. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`;
     } else if (pk.view === "results") {
       const done = pk.picks.filter(p => p.starts_at <= new Date().toISOString());
       const byGame = new Map();
@@ -1435,7 +1444,17 @@
           <button type="button" class="icon-btn" data-wk="${esc(lg)}" data-dir="1" ${w.week >= max ? "disabled" : ""} aria-label="Next week">›</button>
         </div>${w.failed ? `<div class="empty">Couldn't load this week. Tap ↻ to try again.</div>` : list || `<div class="empty">No games this week.</div>`}`);
       }
-      if (pk.games.length) blocks.push(`${Object.keys(pk.weekly || {}).length ? `<div class="pk-week"><div class="pk-week-t"><b>Next 7 days</b><div class="small muted">Your other picked teams and leagues</div></div></div>` : ""}${pk.games.map(gm => card(gm)).join("")}`);
+      if (pk.cal) {   // Our teams, NBA, NHL, MLB, college hoops: Tuesday–Monday weeks with ‹ ›
+        const off = pk.cal.off, picked = pk.games.filter(gm => mine.has(gm.key)).length, open = pk.games.filter(gm => gm.state === "pre" && +gm.start > Date.now()).length;
+        let lastDay = "";
+        const list = pk.games.map(gm => { const d = day(gm.start), head = d !== lastDay ? `<div class="pk-day">${esc(d)}</div>` : ""; lastDay = d; return head + card(gm, false); }).join("");
+        blocks.push(`<div class="pk-week">
+          <button type="button" class="icon-btn" data-cal="-1" ${off <= -8 ? "disabled" : ""} aria-label="Previous week">‹</button>
+          <div class="pk-week-t"><div class="kicker">${off === 0 ? "This week" : off === 1 ? "Next week" : off === -1 ? "Last week" : off < 0 ? `${-off} weeks ago` : `In ${off} weeks`}</div><b>${esc(pkCalLabel(pk.cal.ymd))}</b>
+            <div class="small muted">${pk.games.length} game${pk.games.length === 1 ? "" : "s"} · you've picked ${picked}${open ? ` · ${open} still open` : ""}</div></div>
+          <button type="button" class="icon-btn" data-cal="1" ${off >= 4 ? "disabled" : ""} aria-label="Next week">›</button>
+        </div>${list || `<div class="empty">No games this week.${off === 0 ? " Tap › for next week." : ""}</div>`}`);
+      } else if (pk.games.length) blocks.push(pk.games.map(gm => card(gm)).join(""));
       blocks.push(pkTiebreakHtml(pk));
       box.innerHTML = blocks.length ? blocks.join("") + `<p class="small muted center">Tap a team's name to pick it, or its logo for team stats. Picks lock when each game starts, and everyone's picks show once it begins.</p>${ownerLink}`
         : `<div class="empty">No games in the next 7 days.</div>${ownerLink}`;
@@ -1443,6 +1462,11 @@
         const lg = b.dataset.wk, w = pk.weekly[lg];
         pk.weekSel = { ...(pk.weekSel || {}), [lg]: { week: w.week + +b.dataset.dir, type: w.type } };
         pk.at = 0; box.querySelectorAll("[data-wk]").forEach(x => x.disabled = true);
+        loadPickem(g);
+      });
+      box.querySelectorAll("[data-cal]").forEach(b => b.onclick = () => {
+        pk.calOff = (pk.calOff || 0) + +b.dataset.cal; pk.tbDraft = null;
+        pk.at = 0; box.querySelectorAll("[data-cal]").forEach(x => x.disabled = true);
         loadPickem(g);
       });
       box.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => makePick(g, b.dataset.pick, b.dataset.teamId));
@@ -1454,7 +1478,7 @@
   function pkTiebreakGame(pk) {
     const wk = pkWeekly(pk);
     if (wk) return [...wk.games].filter(gm => !gm.tbd).sort((a, b) => +b.start - +a.start || String(b.key).localeCompare(String(a.key)))[0] || null;
-    const w = pkWeekStart(), end = w.at + 7 * 864e5;
+    const w = pk.cal || pkWeekStart(), end = pk.cal ? pk.cal.end : w.at + 7 * 864e5;
     const all = [...pk.games, ...Object.values(pk.weekly || {}).flatMap(x => x.games)].filter(gm => TB_DEFAULT[gm.league] && +gm.start >= w.at && +gm.start < end && !gm.tbd);
     return all.sort((a, b) => +b.start - +a.start || String(b.key).localeCompare(String(a.key)))[0] || null;
   }
