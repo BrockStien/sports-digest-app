@@ -1,0 +1,11 @@
+# Fails (and emails the repo owner) if app.js wasn't rebuilt after editing src/.
+name: Check app.js is built
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: node build.mjs --check && node --check app.js

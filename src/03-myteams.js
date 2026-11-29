@@ -1,0 +1,679 @@
+// My Teams: teams, alerts, email, calendar sync, phone setup, notifications.
+// Part of app.js: edit here, then run `node build.mjs` (see README).
+  // ------------------------------------------------- My Teams: "Set up on your phone"
+  const SCRIPTABLE_URL = "https://apps.apple.com/app/scriptable/id1405459188";
+  function phoneSetup() {
+    const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const android = /android/i.test(navigator.userAgent);
+    const step = (title, body) => `<li><b>${title}</b>${body ? `<span class="small muted">${body}</span>` : ""}</li>`;
+    return `
+      <h2>Set up on your phone</h2>
+      <details class="card howto" id="howHome" ${standalone ? "" : "open"}>
+        <summary><span class="ph">📱 Home Screen app</span><span class="pv">${standalone ? "✓ Done" : "2 minutes"}</span></summary>
+        ${standalone ? `<p class="notice good">You're using the Home Screen app. 👍</p>` : ""}
+        <div class="os ${ios || !android ? "" : "hidden"}"><div class="subhead">iPhone or iPad</div><ol>
+          ${step("Open this page in Safari.", "Other browsers on iPhone can't get game alerts.")}
+          ${step("Tap the Share button", "The square with an arrow, at the bottom (or top) of the screen. On newer iPhones it may be inside the ••• menu.")}
+          ${step("Scroll down and tap “Add to Home Screen”.", "")}
+          ${step("Make sure “Open as Web App” is on, then tap Add.", "")}
+          ${step("Open Sports Digest from your Home Screen icon and sign in.", "From now on, use the icon instead of Safari.")}
+          ${step("Turn on alerts.", "In My Teams → Notifications, tap the button to allow notifications on this phone. iPhones only allow alerts from the Home Screen app.")}
+        </ol></div>
+        <div class="os ${android || !ios ? "" : "hidden"}"><div class="subhead">Android</div><ol>
+          ${step("Open this page in Chrome.", "")}
+          ${step("Tap the ⋮ menu (top right).", "")}
+          ${step("Tap “Install app” or “Add to Home screen”, then Install.", "")}
+          ${step("Open Sports Digest from the new icon and turn on alerts in My Teams → Notifications.", "")}
+        </ol></div>
+        <div class="os ${ios || android ? "hidden" : ""}"><div class="subhead">Computer</div><ol>
+          ${step("In Chrome or Edge, click the install icon at the right end of the address bar.", "Or open the browser menu and choose “Install Sports Digest” / “Apps → Install this site as an app”.")}
+        </ol></div>
+        ${ios || android ? `<button type="button" class="btn link small" data-show-os>Show steps for other devices</button>` : ""}
+      </details>
+
+      <details class="card howto" id="howWidget" ${standalone && ios ? "open" : ""}>
+        <summary><span class="ph">🧩 Home Screen widget</span><span class="pv">iPhone &amp; iPad</span></summary>
+        <p class="small">Live scores and your next games right on your Home Screen or Lock Screen, using the free <b>Scriptable</b> app.${android ? " (There's no widget for Android yet; use the Home Screen app.)" : ""}</p>
+        <ol>
+          ${step(`Install <a href="${SCRIPTABLE_URL}" target="_blank" rel="noopener">Scriptable</a> from the App Store.`, "It's free.")}
+          <li><b>Copy the widget code.</b>
+            <button type="button" class="btn block copy-widget" id="copyWidget">📋 Copy widget code</button>
+            <span class="small muted">Or <a href="widget.js" target="_blank" rel="noopener">open the code</a> and copy it yourself.</span></li>
+          ${step("Open Scriptable, tap + (top right), and paste.", "Tap and hold in the empty editor, then tap Paste.")}
+          ${step("Tap the title at the top and rename it “Sports Digest”, then tap Done.", "")}
+          ${step("Tap the Sports Digest script once to run it, choose “Sign in”, and use the same email and password as this app.", "The widget then shows the favorite teams you pick here. Don't have a password yet? Tap “Set or change password” below.")}
+          ${step("Add the widget.", "Touch and hold an empty spot on your Home Screen → Edit (top left) → Add Widget → search Scriptable → pick Small, Medium or Large → Add Widget.")}
+          ${step("Point it at the script.", "Touch and hold the new widget → Edit Widget → Script: Sports Digest. Leave Parameter empty to use your My Teams favorites.")}
+        </ol>
+        <div class="subhead">Good to know</div>
+        <ul class="small">
+          <li><b>Lock Screen:</b> touch and hold the Lock Screen → Customize → Lock Screen → tap the widget area → Scriptable → then tap it to choose the Sports Digest script.</li>
+          <li><b>Refreshing:</b> iPhone decides when widgets update, usually every 15–30 minutes. Running the script in Scriptable updates it right away.</li>
+          <li><b>Tapping the widget</b> opens Sports Digest in Safari (iPhone doesn't let widgets open Home Screen apps).</li>
+          <li><b>Just certain teams?</b> Put them in the widget's Parameter box, e.g. <code>nfl:min, nhl:min</code>.</li>
+          <li><b>Says “Sign in”?</b> Open Scriptable, tap the script and sign in again.</li>
+        </ul>
+      </details>`;
+  }
+  async function copyWidget(btn) {
+    const done = ok => { btn.textContent = ok ? "✓ Copied — now open Scriptable" : "Couldn't copy. Use “open the code” below."; setTimeout(() => btn.textContent = "📋 Copy widget code", 4000); };
+    const fetchCode = () => fetch("widget.js", { cache: "no-cache" }).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); });
+    try {
+      // Safari only allows copying during the tap, so hand it the download as a promise.
+      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": fetchCode().then(t => new Blob([t], { type: "text/plain" })) })]);
+      } else {
+        await navigator.clipboard.writeText(await fetchCode());
+      }
+      done(true);
+    } catch {
+      try {
+        const t = document.createElement("textarea"); t.value = await fetchCode(); t.setAttribute("readonly", "");
+        t.style.position = "fixed"; t.style.opacity = "0"; document.body.appendChild(t); t.select();
+        const ok = document.execCommand("copy"); t.remove(); done(ok);
+      } catch { done(false); }
+    }
+  }
+  $app.addEventListener("click", e => {
+    const c = e.target.closest("#copyWidget");
+    if (c) { e.preventDefault(); copyWidget(c); return; }
+    const o = e.target.closest("[data-show-os]");
+    if (o) { e.preventDefault(); o.closest(".howto").querySelectorAll(".os").forEach(x => x.classList.remove("hidden")); o.remove(); }
+  });
+
+  // ------------------------------------------------------------ calendar sync (My Teams)
+  const FN = () => CFG.SUPABASE_URL.replace(/\/$/, "") + "/functions/v1";
+  const calUrl = () => state.sub && state.sub.calendar_token ? `${FN()}/calendar?t=${state.sub.calendar_token}` : "";
+  function calendarSync() {
+    const https = calUrl();
+    if (!https) return "";
+    const webcal = https.replace(/^https:/, "webcal:");
+    const on = state.sub.calendar_on !== false;
+    const remove = `<details class="cal-remove"><summary>Remove it from your calendar completely</summary>
+        <p class="small">Turning sync off already clears the games. To also remove the empty “Sports Digest” calendar:</p>
+        <ul class="small">
+          <li><b>iPhone:</b> Settings → Apps → Calendar → Calendar Accounts → Subscribed Calendars → Sports Digest → Delete Account. (On older iPhones: Settings → Calendar → Accounts.)</li>
+          <li><b>Mac:</b> Calendar app → right-click “Sports Digest” in the sidebar → Unsubscribe.</li>
+          <li><b>Google Calendar:</b> on a computer, hover “Sports Digest” under Other calendars → ⋮ → Settings → Unsubscribe.</li>
+          <li><b>Outlook:</b> right-click the calendar → Remove.</li>
+        </ul></details>`;
+    if (!on) return `
+      <h2>Calendar sync</h2>
+      <div class="card calsync">
+        <p class="small"><b>Calendar sync is off.</b> Sports Digest games are being cleared from any calendar you added them to. That happens the next time your calendar checks for updates, usually within a few hours.</p>
+        <button type="button" class="btn block primary" data-cal-on="1">Turn calendar sync back on</button>
+        ${remove}
+      </div>`;
+    return `
+      <h2>Calendar sync</h2>
+      <div class="card calsync">
+        <p class="small">All your teams' games in your phone's calendar, with TV channels and ticket prices. When a time changes or a game ends, your calendar updates by itself, and adding or removing favorites here updates it too.</p>
+        <a class="btn block primary" href="${esc(webcal)}">📅 Add to iPhone / Mac Calendar</a>
+        <a class="btn block" href="https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}" target="_blank" rel="noopener">Add to Google Calendar</a>
+        <button type="button" class="btn block" data-copy-cal>Copy link (Outlook and others)</button>
+        <p class="small muted">On iPhone, tap the first button, then <b>Subscribe</b> → <b>Add</b>. Your phone checks for changes every few hours.</p>
+        <button type="button" class="btn block" data-cal-on="0">Turn off calendar sync</button>
+        <p class="small muted">Turning it off clears the games from your calendar automatically, so there's nothing to delete. The link is private to you; if you shared it by mistake, <button type="button" class="btn link small" data-reset-cal>get a new link</button> (the old one clears itself, then subscribe again with the button above).</p>
+        ${remove}
+      </div>`;
+  }
+  $app.addEventListener("click", async e => {
+    const tog = e.target.closest("[data-cal-on]");
+    if (e.target.closest("[data-copy-cal]")) {
+      e.preventDefault();
+      try { await navigator.clipboard.writeText(calUrl()); toast("Calendar link copied"); } catch { toast(calUrl()); }
+    } else if (tog) {
+      e.preventDefault();
+      const on = tog.dataset.calOn === "1";
+      tog.disabled = true;
+      const { error } = await sb.from("subscribers").update({ calendar_on: on }).eq("id", state.user.id);
+      tog.disabled = false;
+      if (error) { toast("Couldn't change it: " + error.message); return; }
+      state.sub.calendar_on = on; state.draft.calendar_on = on;
+      toast(on ? "Calendar sync is back on. Games return at your calendar's next update." : "Calendar sync is off. The games will clear from your calendar within a few hours.");
+      renderApp();
+      const c = document.querySelector(".calsync"); if (c) c.scrollIntoView({ block: "center" });
+    } else if (e.target.closest("[data-reset-cal]")) {
+      e.preventDefault();
+      const token = crypto.randomUUID();
+      const { error } = await sb.from("subscribers").update({ calendar_token: token }).eq("id", state.user.id);
+      if (error) { toast("Couldn't reset: " + error.message); return; }
+      state.sub.calendar_token = token; state.draft.calendar_token = token;
+      toast("New calendar link made. Subscribe again with the button above.");
+      renderApp();
+    }
+  });
+
+  // ---------------------------------------------------------------- my teams
+  // Team lists come through our Supabase "teams" function (ESPN doesn't let web pages load them directly).
+  async function loadTeams(keys) {
+    await Promise.all(keys.filter(k => !state.teams[k] && LEAGUE[k]).map(k => {
+      state.teamLoads = state.teamLoads || {};
+      if (state.teamLoads[k]) return state.teamLoads[k];        // already loading: wait for that one
+      return (state.teamLoads[k] = (async () => {
+        const cacheKey = "teams4:" + k;
+        const cached = store.get(cacheKey);
+        if (cached && cached.list && cached.list.length && Date.now() - cached.at < (isPeople(k) ? 864e5 : 7 * 864e5)) { state.teams[k] = cached.list; state.confs[k] = cached.confs || []; return; }
+        let confs = [];
+        let list = [];
+        try {
+          const data = await getJSON(`${CFG.SUPABASE_URL.replace(/\/$/, "")}/functions/v1/teams?league=${encodeURIComponent(k)}`);
+          const tidy = c => String(c || "").replace(/^FCS · FCS /, "FCS ");
+          list = (data.teams || []).map(t => ({ id: String(t.id || ""), name: t.name, abbr: t.abbr || "", nick: t.nick || "", short: t.short || "", league: k, logo: t.logo || "", conf: tidy(t.conf) }));
+          confs = (data.conferences || []).map(tidy);
+        } catch { /* try ESPN directly below */ }
+        if (!list.length && !isPeople(k)) {
+          try {
+            const lg = LEAGUE[k];
+            const data = await getJSON(`${ESPN}/${lg.path}/teams?` + qs(lg.teamParams || { limit: "100" }));
+            list = ((((data.sports || [])[0] || {}).leagues || [{}])[0].teams || []).map(x => x.team || x).filter(t => t.displayName)
+              .map(t => ({ id: String(t.id || ""), name: t.displayName, abbr: t.abbreviation || "", nick: t.name || "", league: k, logo: (t.logos && t.logos[0] && t.logos[0].href) || "" }));
+          } catch { /* shown as "couldn't load" */ }
+        }
+        if (list.length) { state.teams[k] = list; state.confs[k] = confs; store.set(cacheKey, { at: Date.now(), list, confs }); }
+        else state.teamsFailed = true;
+      })().finally(() => { delete state.teamLoads[k]; }));
+    }));
+  }
+
+  function renderTeams() {
+    const d = state.draft;
+    const first = !state.sub;
+    const view = document.getElementById("view");
+    // My Teams = name, leagues, favorites. Settings = everything else, in groups that fold open.
+    // (Both are rendered; CSS shows one, so all the wiring below finds its elements.)
+    const mode = first ? "teams" : (state.teamsView || "teams");
+    const noH2 = html => html.replace(/<h2>[^<]*<\/h2>/, "");
+    const groups = store.get("setGroups") || {};
+    const grp = (k, icon, title, sub, body) => `<details class="card set-group" data-grp="${k}" ${groups[k] ? "open" : ""}>
+        <summary><span class="sg-icon">${icon}</span><span class="sg-t"><b>${title}</b><span class="small muted">${sub}</span></span><span class="chev">›</span></summary>
+        <div class="sg-body">${body}</div></details>`;
+    view.innerHTML = `
+      <div class="mode-${mode}">
+      <header class="top"><div>
+        ${mode === "settings" ? `<button class="btn link back" type="button" id="toTeams">‹ My Teams</button><h1>Settings</h1>`
+          : `<div class="kicker">${first ? "Welcome" : "Your teams"}</div><h1>${first ? "Pick your teams" : "My Teams"}</h1>`}
+      </div>${mode === "teams" && !first ? `<button class="icon-btn" type="button" id="toSettings" aria-label="Settings">⚙︎</button>` : ""}</header>
+      ${first ? `<p class="muted">Pick the leagues and teams you follow, then tap the button at the bottom. That's it: email, alerts and the rest start with good defaults, and you can change them any time in Settings.</p>` : ""}
+
+      <div class="pg-teams">
+      <div class="field">
+        <label for="name">Your first name <span class="muted" style="font-weight:400">(for "Good morning, ___")</span></label>
+        <input id="name" type="text" maxlength="60" autocomplete="given-name" value="${esc(d.name)}">
+      </div>
+
+      <div class="field">
+        <span class="label">Leagues</span>
+        <div class="leagues">${LEAGUES.map(l => `
+          <label class="check"><input type="checkbox" data-league="${l.key}" ${d.leagues.includes(l.key) ? "checked" : ""}>${esc(l.name)}</label>`).join("")}
+        </div>
+        <p class="error hidden" id="leagueErr">Pick at least one league.</p>
+      </div>
+
+      <div class="field">
+        <label for="pickLeague">Favorite teams</label>
+        <div class="chips" id="chips"></div>
+        <div class="search-wrap">
+          <input id="teamSearch" type="search" placeholder="🔍 Search teams, e.g. Gophers" autocomplete="off" enterkeyhint="search">
+          <div class="results hidden" id="results"></div>
+        </div>
+        <div class="or muted small">or browse</div>
+        <div class="picker stack">
+          <select id="pickLeague" aria-label="League"></select>
+          <select id="pickConf" aria-label="Conference" class="hidden"></select>
+          <select id="pickTeam" aria-label="Team"></select>
+        </div>
+        <div class="picker ${d.leagues.some(isPeople) ? "" : "hidden"}" id="fighterRow">
+          <input id="fighter" type="text" maxlength="60" placeholder="${esc(peoplePlaceholder(d))}" autocomplete="off">
+          <button type="button" class="btn" id="addFighter">Add</button>
+        </div>
+        <p class="hint" id="teamHint">Search, or pick a league (and its conference or division), then a team. For golf, racing and UFC you pick people. Favorites are starred and listed first.</p>
+      </div>
+      ${first ? "" : `<button type="button" class="card set-link" id="openSettings"><span class="sg-icon">⚙︎</span><span class="sg-t"><b>Settings</b><span class="small muted">Email, alerts, calendar, phone & widget, appearance, account</span></span><span class="chev">›</span></button>`}
+      </div>
+
+      <div class="pg-settings">
+        <div id="adminSlot">${first ? "" : adminLink()}</div>
+        ${grp("email", "📧", "Email", "How often, style, time zone, headlines", `
+      <div class="card">
+        <div class="switch-row"><div class="txt"><div>Send me email</div><span class="small muted">Arrives around 6:45 AM Arizona time. Turn off to just use the app.</span></div>
+          <label class="switch"><input type="checkbox" id="active" ${d.active ? "checked" : ""} aria-label="Send me email"><span></span></label></div>
+        <div class="switch-row"><div class="txt"><div>How often</div><span class="small muted">Weekly = a Sunday “week ahead”: last week's results and the next 7 days</span></div>
+          <select id="email_frequency" aria-label="How often">${[["daily", "Every day"], ["weekly", "Weekly (Sunday)"], ["both", "Daily + weekly"]].map(([v, l]) => `<option value="${v}" ${d.email_frequency === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="switch-row"><div class="txt"><div>Style</div><span class="small muted">Compact = one line per game, fewer headlines, no pictures</span></div>
+          <select id="email_style" aria-label="Email style">${[["detailed", "Detailed"], ["compact", "Compact"]].map(([v, l]) => `<option value="${v}" ${d.email_style === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="switch-row"><div class="txt"><div>Time zone</div><span class="small muted">For game times</span></div>
+          <select id="timezone" aria-label="Time zone">${tzOptions(d.timezone)}</select></div>
+        <div class="switch-row"><div class="txt"><div>Ticket links</div></div>
+          <select id="ticket_links" aria-label="Ticket links">${opts(d.ticket_links)}</select></div>
+        <div class="switch-row"><div class="txt"><div>Add-to-calendar links</div></div>
+          <select id="calendar_links" aria-label="Calendar links">${opts(d.calendar_links)}</select></div>
+        <div class="switch-row"><div class="txt"><div>Attach calendar file</div><span class="small muted">Adds your teams' games in one tap</span></div>
+          <label class="switch"><input type="checkbox" id="calendar_attachment" ${d.calendar_attachment ? "checked" : ""} aria-label="Attach calendar file"><span></span></label></div>
+        <div class="switch-row"><div class="txt"><div>Calendar reminder</div><span class="small muted">Minutes before game time</span></div>
+          <input type="number" id="reminder_minutes" min="0" max="1440" step="5" value="${esc(d.reminder_minutes)}" aria-label="Reminder minutes"></div>
+        <div class="switch-row"><div class="txt"><div>Headlines per league</div><span class="small muted">0 turns headlines off</span></div>
+          <input type="number" id="headlines_per_league" min="0" max="10" step="1" value="${esc(d.headlines_per_league)}" aria-label="Headlines per league"></div>
+        <div class="switch-row"><div class="txt"><div>Only news about my teams</div></div>
+          <label class="switch"><input type="checkbox" id="favorites_only_headlines" ${d.favorites_only_headlines ? "checked" : ""} aria-label="Only news about my teams"><span></span></label></div>
+      </div>
+
+`)}
+        ${PUSH_ON ? grp("alerts", "🔔", "Alerts", "Turn on for this phone, choose which alerts", notifySection(d)) : ""}
+        ${first ? "" : grp("calendar", "📅", "Calendar sync", "Your games in your phone's calendar", noH2(calendarSync()))}
+        ${grp("phone", "📱", "Phone & widget", "Home Screen app and widget setup", noH2(phoneSetup()))}
+        ${grp("look", "🎨", "Appearance", "Light, dark or match your phone", `
+          <div class="theme-pick" role="group" aria-label="Appearance">
+            ${[["system", "System", "linear-gradient(135deg,#fff 50%,#1b1b1f 50%)"], ["light", "Light", "#fff"], ["dark", "Dark", "#1b1b1f"]].map(([k, label, bg]) =>
+              `<button type="button" data-theme-pick="${k}" aria-pressed="${(d.theme || "system") === k}"><span class="sw" style="background:${bg}"></span>${label}</button>`).join("")}
+          </div>
+          <p class="hint">System matches your phone's light or dark setting. Saves right away.</p>`)}
+        ${grp("account", "👤", "Account", esc(state.user.email), `
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <button class="btn" id="setpw">Set or change password</button>
+            <button class="btn" id="signout">Sign out</button>
+            ${first ? "" : `<button class="btn danger" id="remove">Delete my settings</button>`}
+          </div>`)}
+      </div>
+
+      <div class="savebar"><button class="btn primary block" id="save">${first ? "Start my daily email" : "Save changes"}</button></div>
+      ${first ? `<p class="small muted center">Signed in as ${esc(state.user.email)} · <button type="button" class="btn link small" id="firstSignout">Sign out</button></p>` : ""}
+      </div>`;
+    const toS = () => { state.teamsView = "settings"; renderTeams(); window.scrollTo(0, 0); };
+    const toT = () => { state.teamsView = "teams"; renderTeams(); window.scrollTo(0, 0); };
+    ["toSettings", "openSettings"].forEach(id => { const b = view.querySelector("#" + id); if (b) b.onclick = toS; });
+    const tt = view.querySelector("#toTeams"); if (tt) tt.onclick = toT;
+    const fso = view.querySelector("#firstSignout"); if (fso) fso.onclick = () => view.querySelector("#signout").click();
+    view.querySelectorAll("details[data-grp]").forEach(dt => dt.addEventListener("toggle", () => {
+      const m = { ...(store.get("setGroups") || {}) }; m[dt.dataset.grp] = dt.open; store.set("setGroups", m);
+    }));
+
+    // leagues
+    view.querySelectorAll("[data-league]").forEach(cb => cb.onchange = () => {
+      const k = cb.dataset.league;
+      d.leagues = cb.checked ? [...new Set([...d.leagues, k])] : d.leagues.filter(x => x !== k);
+      d.leagues = LEAGUES.map(l => l.key).filter(x => d.leagues.includes(x));
+      document.getElementById("leagueErr").classList.add("hidden");
+      document.getElementById("fighterRow").classList.toggle("hidden", !d.leagues.some(isPeople));
+      document.getElementById("fighter").placeholder = peoplePlaceholder(d);
+      paintPicker(cb.checked ? k : null);
+    });
+    // simple fields
+    view.querySelector("#name").oninput = e => d.name = e.target.value;
+    ["timezone", "ticket_links", "calendar_links", "email_frequency", "email_style"].forEach(id => view.querySelector("#" + id).onchange = e => d[id] = e.target.value);
+    ["active", "calendar_attachment", "favorites_only_headlines"].forEach(id => view.querySelector("#" + id).onchange = e => d[id] = e.target.checked);
+    ["reminder_minutes", "headlines_per_league"].forEach(id => view.querySelector("#" + id).oninput = e => d[id] = e.target.value);
+    if (PUSH_ON) wireNotify(view, d);
+
+    paintChips();
+    paintPicker();
+    view.querySelector("#pickLeague").onchange = e => { state.pickConf = ""; paintPicker(e.target.value); };
+    view.querySelector("#pickConf").onchange = e => { state.pickConf = e.target.value; paintPicker(); };
+    const search = view.querySelector("#teamSearch");
+    search.oninput = () => paintResults(search.value);
+    search.onfocus = () => loadTeams(d.leagues).then(() => paintResults(search.value));
+    view.querySelector("#pickTeam").onchange = e => { if (e.target.value) addFavorite(e.target.value); };
+    const fighter = view.querySelector("#fighter");
+    view.querySelector("#addFighter").onclick = () => { addFavorite(fighter.value); fighter.value = ""; };
+    fighter.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); addFavorite(fighter.value); fighter.value = ""; } };
+
+    view.querySelector("#save").onclick = save;
+    view.querySelectorAll("[data-theme-pick]").forEach(b => b.onclick = async () => {
+      const t = b.dataset.themePick;
+      d.theme = t; applyTheme(t);
+      view.querySelectorAll("[data-theme-pick]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+      // Saved right away (no need to tap Save) once the account has settings.
+      if (state.sub) {
+        const { error } = await sb.from("subscribers").update({ theme: t }).eq("id", state.user.id);
+        if (!error) state.sub.theme = t;
+      }
+    });
+    view.querySelector("#setpw").onclick = () => renderSetPassword(state.user);
+    view.querySelector("#signout").onclick = async () => { await phoneOff(true); await sb.auth.signOut({ scope: "local" }); };   /* only this phone: the widget and other devices stay signed in */
+    const rm = view.querySelector("#remove");
+    if (rm) rm.onclick = removeMe;
+  }
+
+  const opts = v => [["favorites", "My teams only"], ["all", "All games"], ["none", "Off"]]
+    .map(([k, label]) => `<option value="${k}" ${v === k ? "selected" : ""}>${label}</option>`).join("");
+  function tzOptions(v) {
+    const list = TIMEZONES.some(t => t[0] === v) ? TIMEZONES : [[v, v], ...TIMEZONES];
+    return list.map(([k, label]) => `<option value="${esc(k)}" ${v === k ? "selected" : ""}>${esc(label)}</option>`).join("");
+  }
+
+  function paintChips() {
+    const d = state.draft;
+    const box = document.getElementById("chips");
+    if (!box) return;
+    box.innerHTML = d.favorite_teams.length
+      ? d.favorite_teams.map((t, i) => `<span class="chip"><span class="star">★</span> ${esc(t)}<button aria-label="Remove ${esc(t)}" data-rm="${i}">×</button></span>`).join("")
+      : `<span class="small muted">No favorites yet.</span>`;
+    box.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => {
+      d.favorite_teams.splice(+b.dataset.rm, 1); paintChips();
+    });
+  }
+
+  // "Not listed? Add a golfer or driver" (lists only show this week's golf field and current drivers).
+  function peoplePlaceholder(d) {
+    const kinds = [...new Set(d.leagues.filter(isPeople).map(k => PEOPLE[LEAGUE[k].kind]))];
+    return `Not listed? Type a ${kinds.join(" or ") || "name"}`;
+  }
+
+  function addFavorite(name) {
+    const d = state.draft;
+    name = name.trim().slice(0, 60);
+    if (!name) return;
+    if (d.favorite_teams.some(t => t.toLowerCase() === name.toLowerCase())) { toast(`${name} is already a favorite`); paintPicker(); return; }
+    if (d.favorite_teams.length >= 60) { toast("That's the limit of 60 favorites"); return; }
+    d.favorite_teams.push(name);
+    paintChips();
+    paintPicker();
+    const s = document.getElementById("teamSearch");
+    if (s && s.value) { s.value = ""; paintResults(""); }
+    toast(`★ ${name} added`);
+  }
+
+  // League dropdown + team dropdown (teams load from ESPN for the chosen league).
+  async function paintPicker(leagueKey) {
+    const d = state.draft;
+    const lgSel = document.getElementById("pickLeague"), teamSel = document.getElementById("pickTeam");
+    if (!lgSel || !teamSel) return;
+    const teamLeagues = d.leagues.filter(k => LEAGUE[k]);
+    if (!teamLeagues.length) {
+      lgSel.innerHTML = `<option>Pick a league above first</option>`; lgSel.disabled = true;
+      teamSel.innerHTML = ""; teamSel.classList.add("hidden");
+      return;
+    }
+    lgSel.disabled = false;
+    const cur = leagueKey && teamLeagues.includes(leagueKey) ? leagueKey
+      : teamLeagues.includes(lgSel.value) ? lgSel.value : teamLeagues[0];
+    lgSel.innerHTML = teamLeagues.map(k => `<option value="${k}" ${k === cur ? "selected" : ""}>${esc(LEAGUE[k].name)}</option>`).join("");
+    teamSel.classList.remove("hidden");
+    if (!state.teams[cur]) {
+      teamSel.disabled = true; teamSel.innerHTML = `<option>Loading teams…</option>`;
+      await loadTeams([cur]);
+      if (document.getElementById("pickLeague") !== lgSel || lgSel.value !== cur) return;   // screen or league changed meanwhile
+    }
+    const chosen = new Set(d.favorite_teams.map(t => t.toLowerCase()));
+    const all = [...(state.teams[cur] || [])].sort((a, b) => a.name.localeCompare(b.name));
+    // College: conference dropdown, and the team list grouped by conference.
+    const confSel = document.getElementById("pickConf");
+    const confs = state.confs[cur] || [];
+    if (confSel) {
+      confSel.classList.toggle("hidden", !confs.length);
+      if (state.pickConf && !confs.includes(state.pickConf)) state.pickConf = "";
+      const word = ["cfb", "cbb"].includes(cur) ? "conferences" : "divisions";
+      confSel.innerHTML = `<option value="">All ${word}</option>` +
+        confs.map(c => `<option value="${esc(c)}" ${c === state.pickConf ? "selected" : ""}>${esc(c)}</option>`).join("");
+    }
+    const list = confs.length && state.pickConf ? all.filter(t => t.conf === state.pickConf) : all;
+    const opt = t => `<option value="${esc(t.name)}" ${chosen.has(t.name.toLowerCase()) ? "disabled" : ""}>${esc(t.name)}${chosen.has(t.name.toLowerCase()) ? " ★" : ""}</option>`;
+    teamSel.disabled = !list.length;
+    teamSel.innerHTML = !list.length ? (isPeople(cur)
+        ? `<option>No list right now. Type a name in the box below.</option>`
+        : `<option>Couldn't load teams. Close and reopen the app to try again.</option>`)
+      : `<option value="">＋ Choose a ${isPeople(cur) ? PEOPLE[LEAGUE[cur].kind] : "team"}…</option>` + (confs.length && !state.pickConf
+        ? confs.map(c => `<optgroup label="${esc(c)}">${list.filter(t => t.conf === c).map(opt).join("")}</optgroup>`).join("")
+        : list.map(opt).join(""));
+  }
+
+  // Search box: matching teams from all your leagues, tap one to add it.
+  function paintResults(q) {
+    const box = document.getElementById("results");
+    if (!box) return;
+    q = q.trim().toLowerCase();
+    if (q.length < 2) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+    const d = state.draft;
+    const chosen = new Set(d.favorite_teams.map(t => t.toLowerCase()));
+    const pool = d.leagues.flatMap(k => state.teams[k] || []);
+    const hay = t => [t.name, t.abbr, t.nick, t.short, t.conf].join(" ").toLowerCase();
+    const hits = pool.filter(t => !chosen.has(t.name.toLowerCase()) && (hay(t).includes(q) || t.abbr.toLowerCase() === q))
+      .sort((a, b) => (a.name.toLowerCase().startsWith(q) ? 0 : 1) - (b.name.toLowerCase().startsWith(q) ? 0 : 1) || a.name.localeCompare(b.name))
+      .slice(0, 25);
+    const loading = d.leagues.some(k => LEAGUE[k] && !state.teams[k]);
+    box.innerHTML = hits.length
+      ? hits.map((t, i) => `<button type="button" data-hit="${i}">
+          ${t.logo ? `<img class="logo" src="${esc(t.logo)}" alt="" loading="lazy">` : ""}<span>${esc(t.name)}</span>
+          <span class="lg">${esc(LEAGUE[t.league].name)}${t.conf ? " · " + esc(t.conf) : ""}</span></button>`).join("")
+      : `<div class="small muted" style="padding:10px 12px">${loading ? "Loading teams…" : "No teams match. Check the spelling, or make sure that league is checked above."}</div>`;
+    box.classList.remove("hidden");
+    box.querySelectorAll("[data-hit]").forEach(b => b.onclick = () => addFavorite(hits[+b.dataset.hit].name));
+  }
+
+  function clampInt(v, lo, hi, dflt) {
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+  }
+
+  async function save() {
+    const d = state.draft;
+    if (!d.leagues.length) {
+      const e = document.getElementById("leagueErr");
+      e.classList.remove("hidden"); e.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    const row = { id: state.user.id, email: state.user.email };
+    for (const f of FIELDS) row[f] = d[f];
+    row.name = String(d.name || "").trim().slice(0, 60);
+    row.reminder_minutes = clampInt(d.reminder_minutes, 0, 1440, 30);
+    row.headlines_per_league = clampInt(d.headlines_per_league, 0, 10, 3);
+    if (PUSH_ON) {
+      row.notify_start_minutes = clampInt(d.notify_start_minutes, 5, 180, 30);
+      row.notify_digest_hour = clampInt(d.notify_digest_hour, 0, 23, 7);
+      row.notify_ticket_price = clampInt(d.notify_ticket_price, 1, 5000, 75);
+    }
+    const btn = document.getElementById("save");
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = "Saving…";
+    const { data, error } = await sb.from("subscribers").upsert(row).select().single();
+    btn.disabled = false; btn.textContent = label;
+    if (error) { toast("Couldn't save: " + error.message); return; }
+    const first = !state.sub;
+    state.sub = data;
+    state.draft = { ...DEFAULTS, ...data };
+    state.days = {};
+    state.news = null;
+    state.newsMine = null;
+    if (first) {
+      if (store.get("pendingInvite")) { sb.rpc("use_invite", { c: store.get("pendingInvite") }).then(() => {}, () => {}); store.set("pendingInvite", null); state.invite = null; }
+      state.tab = "today"; store.set("tab", "today");
+      renderApp();
+      loadGroups();
+      const pj = store.get("pendingJoin");
+      if (pj) { handleJoin(String(pj).toLowerCase()); return; }
+      toast("You're in! Your first email arrives tomorrow morning.");
+    } else {
+      toast(data.active ? `Saved. Changes apply to your next email.` : "Saved. Email is off; everything is still in the app.");
+    }
+  }
+
+  async function removeMe() {
+    if (!window.confirm("Delete your settings and stop the daily email? You can sign up again any time.")) return;
+    const { error } = await sb.from("subscribers").delete().eq("id", state.user.id);
+    if (error) { toast("Couldn't delete: " + error.message); return; }
+    if (PUSH_ON) { await phoneOff(true); await sb.from("push_subscriptions").delete().eq("user_id", state.user.id); }
+    await sb.auth.signOut();
+    toast("Deleted. You won't get any more emails.");
+  }
+
+
+  // ----------------------------------------------------------- notifications
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+  function notifySection(d) {
+    const sw = (id, title, hint) => `<div class="switch-row"><div class="txt"><div>${title}</div>${hint ? `<span class="small muted">${hint}</span>` : ""}</div>
+      <label class="switch"><input type="checkbox" id="${id}" ${d[id] ? "checked" : ""} aria-label="${title}"><span></span></label></div>`;
+    const minutes = [10, 15, 30, 60, 120].map(m => `<option value="${m}" ${+d.notify_start_minutes === m ? "selected" : ""}>${m < 60 ? m + " min" : m / 60 + " hr"} before</option>`).join("");
+    const hours = [5, 6, 7, 8, 9, 10].map(h => `<option value="${h}" ${+d.notify_digest_hour === h ? "selected" : ""}>${h}:00 AM</option>`).join("");
+    const preset = alertPreset(d);
+    return `
+      <div class="card" style="padding:14px" id="phoneBox"><div class="small muted">Checking this phone…</div></div>
+      <div class="seg wide alert-presets" role="group" aria-label="Which alerts">
+        ${[["essentials", "Essentials"], ["everything", "Everything"], ["custom", "Custom"]].map(([k, l]) => `<button type="button" data-preset="${k}" aria-pressed="${preset === k}">${l}</button>`).join("")}
+      </div>
+      <p class="hint" id="presetHint">${PRESET_HINT[preset]}</p>
+      <details class="custom-alerts" id="customAlerts" ${preset === "custom" ? "open" : ""}><summary>Choose individual alerts</summary>
+      <div class="card">
+        ${sw("notify_start", "Game starting soon")}
+        <div class="switch-row"><div class="txt"><div>How early</div></div>
+          <select id="notify_start_minutes" aria-label="How early">${minutes}</select></div>
+        ${sw("notify_scores", "Score updates", "Every score during your teams' games")}
+        ${sw("notify_big_plays", "Big plays and close finishes", "Turnovers, 40+ yard plays, home runs, alley-oop dunks, short-handed goals, tight games late")}
+        ${sw("notify_final", "Final scores")}
+        ${sw("notify_digest", "Morning summary", "Last night's results and today's games")}
+        <div class="switch-row"><div class="txt"><div>Summary time</div></div>
+          <select id="notify_digest_hour" aria-label="Summary time">${hours}</select></div>
+      </div>
+      <h3 class="subhead">During games</h3>
+      <div class="card">
+        ${sw("notify_highlights", "🎬 Highlight clips", "ESPN's video of dunks, goals and big plays, as they're posted")}
+        ${sw("notify_milestones", "🔥 Player milestones", "40-point games, triple-doubles, hat tricks, 300-yard passers, no-hitter watch")}
+        ${sw("notify_drama", "🔄 Comebacks, overtime and upsets", "Your team rallies from way behind, a game goes to OT, a ranked team is in trouble late")}
+        ${sw("notify_periods", "⏸️ Score at each break", "End of each quarter or period, and halftime")}
+      </div>
+      <h3 class="subhead">Team news</h3>
+      <div class="card">
+        ${sw("notify_news", "📰 Injuries and roster moves", "ESPN stories about your teams: injuries, trades, signings")}
+        ${sw("notify_schedule", "🗓️ Schedule changes", "A game time moves, or a game is postponed")}
+        ${sw("notify_standings", "📊 Standings", "Clinched a playoff spot, moved into 1st, new AP Top 25 rank")}
+        ${sw("notify_tickets", "🎟️ Ticket price drop", "When cheap seats show up for your teams' games in the next 45 days")}
+        <div class="switch-row"><div class="txt"><div>Alert me at or below</div><span class="small muted">Cheapest ticket price</span></div>
+          <select id="notify_ticket_price" aria-label="Ticket price">${[25, 40, 50, 75, 100, 150, 200, 300].map(p => `<option value="${p}" ${+d.notify_ticket_price === p ? "selected" : ""}>$${p}</option>`).join("")}</select></div>
+      </div>
+      <h3 class="subhead">Golf, racing and UFC</h3>
+      <div class="card">
+        ${sw("notify_events", "⛳🏁🥊 Your golfers, drivers and fighters", "Takes the lead, pole position, race start and results, your fighter's bout and result")}
+      </div>
+      </details>
+      <p class="hint">Alerts go to every phone you've turned notifications on for. Remember to tap Save.</p>`;
+  }
+  // Alert presets: Essentials (start, finals, close games, morning summary) / Everything / Custom.
+  const ALERT_KEYS = ["notify_start", "notify_scores", "notify_big_plays", "notify_final", "notify_digest", "notify_highlights", "notify_milestones",
+    "notify_drama", "notify_periods", "notify_news", "notify_schedule", "notify_standings", "notify_tickets", "notify_events"];
+  const ESSENTIALS = new Set(["notify_start", "notify_big_plays", "notify_final", "notify_digest"]);
+  const PRESET_HINT = {
+    essentials: "Game starting soon, close finishes and big plays, final scores, and a morning summary.",
+    everything: "Every alert: scores, highlights, milestones, news, schedule changes, standings, ticket drops and more.",
+    custom: "Your own mix. Pick below.",
+  };
+  function alertPreset(d) {
+    if (ALERT_KEYS.every(k => !!d[k] === ESSENTIALS.has(k))) return "essentials";
+    if (ALERT_KEYS.every(k => !!d[k])) return "everything";
+    return "custom";
+  }
+
+  function wireNotify(view, d) {
+    ["notify_start", "notify_scores", "notify_big_plays", "notify_final", "notify_digest",
+     "notify_highlights", "notify_milestones", "notify_drama", "notify_periods", "notify_news",
+     "notify_schedule", "notify_standings", "notify_tickets", "notify_events"].forEach(id =>
+      view.querySelector("#" + id).onchange = e => d[id] = e.target.checked);
+    ["notify_start_minutes", "notify_digest_hour", "notify_ticket_price"].forEach(id => view.querySelector("#" + id).onchange = e => d[id] = +e.target.value);
+    const showPreset = () => {
+      const p = alertPreset(d);
+      view.querySelectorAll("[data-preset]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.preset === p)));
+      view.querySelector("#presetHint").textContent = PRESET_HINT[p];
+    };
+    view.querySelectorAll("[data-preset]").forEach(b => b.onclick = () => {
+      const p = b.dataset.preset;
+      if (p !== "custom") for (const k of ALERT_KEYS) { d[k] = p === "everything" || ESSENTIALS.has(k); const cb = view.querySelector("#" + k); if (cb) cb.checked = d[k]; }
+      view.querySelector("#customAlerts").open = p === "custom";
+      showPreset();
+      if (p === "custom") view.querySelectorAll("[data-preset]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.preset === "custom")));
+    });
+    ALERT_KEYS.forEach(k => view.querySelector("#" + k).addEventListener("change", showPreset));
+    paintPhone();
+  }
+
+  async function currentSub() {
+    try { const reg = await navigator.serviceWorker.ready; return await reg.pushManager.getSubscription(); }
+    catch { return null; }
+  }
+
+  async function paintPhone() {
+    const box = document.getElementById("phoneBox");
+    if (!box) return;
+    const msg = (html) => { box.innerHTML = html; };
+    if (isIOS && !standalone()) {
+      return msg(`<div style="font-weight:600">Add the app to your Home Screen first</div>
+        <p class="small muted" style="margin:4px 0 0">On iPhone, notifications only work from the Home Screen app. Tap the Share button, then <strong>Add to Home Screen</strong>, open Sports Digest from there, and come back to this screen.</p>`);
+    }
+    if (!pushSupported()) return msg(`<div class="small muted">This browser can't show notifications. Try Safari on iPhone (from the Home Screen) or Chrome on Android.</div>`);
+    if (Notification.permission === "denied") {
+      return msg(`<div style="font-weight:600">Notifications are blocked</div>
+        <p class="small muted" style="margin:4px 0 0">${isIOS ? "Open your iPhone's <strong>Settings → Notifications → Sports Digest</strong> and turn on Allow Notifications." : "Allow notifications for this site in your browser's settings, then reload."}</p>`);
+    }
+    const sub = Notification.permission === "granted" ? await currentSub() : null;
+    if (!box.isConnected) return;   // they moved to another tab while we were checking
+    if (sub) syncPhone(sub);        // make sure the server still has this phone (it can be cleared by signing out elsewhere)
+    if (sub) {
+      msg(`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <div><div style="font-weight:600">🔔 On for this phone</div><span class="small muted">Choose which alerts below.</span></div>
+        <button class="btn" id="phoneOff" style="height:40px">Turn off</button></div>`);
+      box.querySelector("#phoneOff").onclick = async () => { await phoneOff(); paintPhone(); toast("Notifications off for this phone."); };
+    } else {
+      msg(`<div style="font-weight:600">Get alerts on this phone</div>
+        <p class="small muted" style="margin:4px 0 10px">Games starting, scores, big plays and finals for your teams.</p>
+        <button class="btn primary block" id="phoneOn">🔔 Turn on notifications</button>`);
+      box.querySelector("#phoneOn").onclick = phoneOn;
+    }
+  }
+
+  function keyBytes(b64) {
+    const pad = "=".repeat((4 - b64.length % 4) % 4);
+    const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    return Uint8Array.from(raw, c => c.charCodeAt(0));
+  }
+
+  async function phoneOn() {
+    const btn = document.getElementById("phoneOn");
+    if (btn) { btn.disabled = true; btn.textContent = "Turning on…"; }
+    try {
+      const perm = await Notification.requestPermission();      // must come straight from a tap
+      if (perm !== "granted") { paintPhone(); return; }
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(CFG.VAPID_PUBLIC_KEY) });
+      const j = sub.toJSON();
+      const { error } = await sb.from("push_subscriptions").upsert({
+        endpoint: j.endpoint, user_id: state.user.id, p256dh: j.keys.p256dh, auth: j.keys.auth,
+        user_agent: navigator.userAgent.slice(0, 200),
+      });
+      if (error) throw error;
+      // If they haven't saved settings yet, the alerts still need a saved account; make sure it exists.
+      toast(state.sub ? "Notifications are on for this phone." : "Notifications are on. Tap Start my daily email to finish.");
+    } catch (e) {
+      toast("Couldn't turn on notifications: " + (e.message || e));
+    }
+    paintPhone();
+  }
+
+  // Re-register this phone with the server if it already has notifications on. The phone can think it's
+  // signed up while the server copy was removed (signing out, or a stale sign-up), so check every time.
+  async function syncPhone(sub) {
+    try {
+      if (!PUSH_ON || !state.user || !pushSupported() || Notification.permission !== "granted") return;
+      sub = sub || await currentSub();
+      if (!sub) return;
+      const j = sub.toJSON();
+      await sb.from("push_subscriptions").upsert({
+        endpoint: j.endpoint, user_id: state.user.id, p256dh: j.keys.p256dh, auth: j.keys.auth,
+        user_agent: navigator.userAgent.slice(0, 200),
+      });
+    } catch { /* not critical */ }
+  }
+
+  // quiet = during sign-out/delete: don't complain if anything is already gone.
+  async function phoneOff(quiet = false) {
+    if (!PUSH_ON || !pushSupported()) return;
+    try {
+      const sub = await currentSub();
+      if (!sub) return;
+      await sb.from("push_subscriptions").delete().eq("endpoint", sub.endpoint);
+      await sub.unsubscribe();
+    } catch (e) {
+      if (!quiet) toast("Couldn't turn off: " + (e.message || e));
+    }
+  }

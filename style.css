@@ -553,10 +553,6 @@ body.hdr-hide #view header.top:not(.static), body.hdr-hide #view .sticky-head { 
 .league-sec:not([open]) > summary { border-bottom: 0; }
 .league-sec .card-head .live { color: var(--live); }
 .league-sec .card-head > span:first-child { color: var(--accent); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
-.pk-banner { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; margin-bottom: 12px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.pk-banner.due { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
-.pk-banner.due .small { color: var(--accent); font-weight: 600; }
-.pk-banner .chev { color: var(--muted); font-size: 20px; }
 .pk-title { margin: 10px 0 12px; }
 .pk-btn { border: 0; background: none; font: inherit; font-size: 15px; color: var(--muted); padding: 6px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
 .pk-btn.due { color: var(--accent); font-weight: 700; }
