@@ -644,3 +644,28 @@ button, a, input, select, textarea, label, summary, [role="button"] { touch-acti
 .pk-contests button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--card)); color: var(--accent); }
 .pk-contests .pk-count { font-size: 11px; }
 .pk-by { font-weight: 400; margin-top: 2px; white-space: normal; }
+
+/* Tappable player names (game stats, rosters) and the player page */
+.pl-link { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: var(--accent); font-weight: 600; cursor: pointer; text-align: left; }
+.pl-link::after { content: " ›"; color: var(--muted); font-weight: 400; }
+.pl-link:active { opacity: .6; }
+.pp-bio { display: flex; gap: 14px; align-items: center; padding: 16px 14px; }
+.pp-av { flex: none; width: 64px; height: 64px; border-radius: 50%; color: #fff; font-size: 24px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+.pp-who h1 { margin: 0 0 2px; font-size: 22px; line-height: 1.2; }
+.pp-who .small { margin-top: 2px; }
+.pp-status { display: inline-block; margin-top: 6px; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; }
+.pp-status.ok { background: color-mix(in srgb, #1f9d55 15%, var(--card)); color: #1a7f45; }
+.pp-status.bad { background: color-mix(in srgb, var(--danger, #c0392b) 14%, var(--card)); color: var(--danger, #b3261e); }
+@media (prefers-color-scheme: dark) { .pp-status.ok { color: #6fd49a; } }
+.pp-injnote { margin-top: 6px; color: var(--muted); }
+.pp-seg { margin: 10px 14px 0; }
+.pp-grid { display: grid; grid-template-columns: repeat(3, 1fr); padding: 6px 4px 8px; }
+.pp-grid div { text-align: center; padding: 8px 0; }
+.pp-grid b { display: block; font-size: 22px; }
+.pp-grid span { font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+.pp-more { display: block; margin: 0 auto 10px; }
+.pp-note { padding: 12px 14px; line-height: 1.4; }
+.pp-note .small { margin-top: 4px; }
+.pp-log .w { color: var(--win, #1d7a3a); font-weight: 700; }
+.pp-log .l { color: var(--danger, #c0392b); font-weight: 700; }
+.pp-log tr { cursor: pointer; }

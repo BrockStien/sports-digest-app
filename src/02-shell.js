@@ -211,7 +211,8 @@
     const first = !state.sub;
     if (state.tab === "team" && !state.teamView) state.tab = "sched";
     if (state.tab === "game" && !state.gameView) state.tab = "today";
-    if (!["today", "sched", "news", "chat", "teams", "admin", "team", "game"].includes(state.tab) || (state.tab === "chat" && state.chat.ok === false) || (state.tab === "admin" && (!state.isAdmin || first))) state.tab = "today";
+    if (state.tab === "player" && !state.playerView) state.tab = "today";
+    if (!["today", "sched", "news", "chat", "teams", "admin", "team", "game", "player"].includes(state.tab) || (state.tab === "chat" && state.chat.ok === false) || (state.tab === "admin" && (!state.isAdmin || first))) state.tab = "today";
     const tab = (key, icon, label) =>
       `<button data-tab="${key}" ${state.tab === key ? 'aria-current="page"' : ""}>${icon}${label}</button>`;
     $app.innerHTML = `
@@ -235,6 +236,7 @@
     else if (state.tab === "admin") renderAdmin();
     else if (state.tab === "team") renderTeamPage();
     else if (state.tab === "game") renderGamePage();
+    else if (state.tab === "player") renderPlayerPage();
     else renderToday();
     paintChatBadge();
   }

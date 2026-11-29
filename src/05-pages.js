@@ -144,11 +144,11 @@
       </div>
       ${v.pickem ? "" : sec("upcoming", "Upcoming", d.upcoming.length, d.upcoming.length ? d.upcoming.map(gameRow).join("") : `<div class="row muted">No upcoming games scheduled.</div>`)}
       ${sec("recent", "Recent results", d.recent.length, d.recent.length ? d.recent.map(gameRow).join("") : `<div class="row muted">No games yet this season.</div>`)}
-      ${sec("injuries", "Injuries", d.injuries.length, d.injuries.length ? d.injuries.map(p => `<div class="row tp-inj"><span>${esc(p.name)} <span class="small muted">${esc(p.pos)}</span></span><span class="inj ${injClass(p.status)}">${esc(p.status)}</span></div>`).join("")
+      ${sec("injuries", "Injuries", d.injuries.length, d.injuries.length ? d.injuries.map(p => `<div class="row tp-inj"><span>${playerLink(v.league, p.id ? { id: p.id, displayName: p.name } : null, p.name)} <span class="small muted">${esc(p.pos)}</span></span><span class="inj ${injClass(p.status)}">${esc(p.status)}</span></div>`).join("")
           : `<div class="row muted">No injuries reported.</div>`)}
       ${d.news.length ? sec("news", "News", d.news.length, d.news.map(n => `<a class="row tp-news" href="${esc(n.link)}" target="_blank" rel="noopener"><div><strong>${esc(n.headline)}</strong>${n.description ? `<div class="small muted">${esc(n.description.slice(0, 140))}</div>` : ""}</div></a>`).join("")) : ""}
       ${sec("roster", "Roster", d.roster.reduce((n, g) => n + g.players.length, 0), d.roster.length ? d.roster.map(g => `<details class="tp-roster" data-sec="pos:${esc(g.name)}" ${secOpen("pos:" + g.name) ? "open" : ""}><summary>${esc(g.name)} <span class="small muted">${g.players.length}</span></summary>
-          ${g.players.map(p => `<div class="row tp-player"><span class="num">${esc(p.jersey || "")}</span><span class="nm">${esc(p.name)}</span><span class="small muted">${esc(p.pos)}</span>${p.status ? `<span class="inj ${injClass(p.status)}">${esc(p.status)}</span>` : ""}</div>`).join("")}</details>`).join("")
+          ${g.players.map(p => `<div class="row tp-player"><span class="num">${esc(p.jersey || "")}</span><span class="nm">${playerLink(v.league, p.id ? { id: p.id, displayName: p.name } : null, p.name)}</span><span class="small muted">${esc(p.pos)}</span>${p.status ? `<span class="inj ${injClass(p.status)}">${esc(p.status)}</span>` : ""}</div>`).join("")}</details>`).join("")
           : `<div class="row muted">Roster not available.</div>`)}`;
     // Remember which sections are open or closed (this phone only).
     box.querySelectorAll("details[data-sec]").forEach(dt => dt.addEventListener("toggle", () => {
@@ -263,7 +263,7 @@
     const la = leadersBy(tid(away)), lh = leadersBy(tid(home));
     const cats = [...new Set([...la, ...lh].map(c => c.displayName || c.name))].slice(0, 6);
     if (cats.length) {
-      const pick = (list, cat) => { const c = list.find(x => (x.displayName || x.name) === cat); const l = c && (c.leaders || [])[0]; return l ? `<div class="gp-leader"><b>${esc(((l.athlete || {}).shortName) || ((l.athlete || {}).displayName) || "")}</b><span class="small muted">${esc(l.displayValue || "")}</span></div>` : `<div class="gp-leader muted">—</div>`; };
+      const pick = (list, cat) => { const c = list.find(x => (x.displayName || x.name) === cat); const l = c && (c.leaders || [])[0]; return l ? `<div class="gp-leader"><b>${playerLink(v.league, l.athlete, ((l.athlete || {}).shortName) || ((l.athlete || {}).displayName) || "")}</b><span class="small muted">${esc(l.displayValue || "")}</span></div>` : `<div class="gp-leader muted">—</div>`; };
       parts.push(sec("g-leaders", pre ? "Season leaders" : "Top performers", "", `<div class="gp-lrow gp-lhead small muted"><span>${esc(tshort(away))}</span><span>${esc(tshort(home))}</span></div>`
         + cats.map(cat => `<div class="gp-lrow"><div class="gp-lcat small muted">${esc(cat)}</div><div class="gp-lpair">${pick(la, cat)}${pick(lh, cat)}</div></div>`).join("")));
     }
@@ -300,7 +300,7 @@
       const nice = n => ({ passing: "Passing", rushing: "Rushing", receiving: "Receiving", fumbles: "Fumbles", defensive: "Defense", interceptions: "Interceptions", kickReturns: "Kick returns", puntReturns: "Punt returns", kicking: "Kicking", punting: "Punting", forwards: "Forwards", defenses: "Defense", goalies: "Goalies", skaters: "Skaters", batting: "Batting", pitching: "Pitching" })[n] || (n ? n[0].toUpperCase() + n.slice(1) : "Players");
       parts.push(sec(k, `${tname(c)} players`, groups.reduce((n, g) => n + g.athletes.length, 0), groups.map(g => `<div class="gp-group">${esc(nice(g.name || g.text))}</div>
         <div class="gp-scroll"><table class="stand gp-box"><thead><tr><th class="tm">Player</th>${(g.labels || []).map(l => `<th>${esc(l)}</th>`).join("")}</tr></thead><tbody>
-        ${g.athletes.map(a => `<tr${a.starter ? ' class="starter"' : ""}><td class="tm">${esc((a.athlete || {}).shortName || (a.athlete || {}).displayName || "")}${(a.athlete || {}).position && (a.athlete.position.abbreviation) ? ` <span class="small muted">${esc(a.athlete.position.abbreviation)}</span>` : ""}</td>${(a.stats || []).map(x => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}
+        ${g.athletes.map(a => `<tr${a.starter ? ' class="starter"' : ""}><td class="tm">${playerLink(v.league, a.athlete, (a.athlete || {}).shortName || (a.athlete || {}).displayName || "")}${(a.athlete || {}).position && (a.athlete.position.abbreviation) ? ` <span class="small muted">${esc(a.athlete.position.abbreviation)}</span>` : ""}</td>${(a.stats || []).map(x => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}
         </tbody></table></div>`).join("")));
     }
     // Before the game: injuries
@@ -308,7 +308,7 @@
       const inj = c => (((d.injuries || []).find(t => String((t.team || {}).id) === tid(c)) || {}).injuries || []);
       const list = [away, home].map(c => ({ c, items: inj(c) })).filter(x => x.items.length);
       if (list.length) parts.push(sec("g-injuries", "Injuries", list.reduce((n, x) => n + x.items.length, 0), list.map(x => `<div class="gp-group">${esc(tname(x.c))}</div>
-        ${x.items.slice(0, 12).map(i => `<div class="row tp-inj"><span>${esc((i.athlete || {}).displayName || "")} <span class="small muted">${esc(((i.athlete || {}).position || {}).abbreviation || "")}</span></span><span class="inj ${/out|reserve/i.test(i.status || "") ? "out" : /doubt/i.test(i.status || "") ? "doubt" : "q"}">${esc(i.status || "")}</span></div>`).join("")}`).join("")));
+        ${x.items.slice(0, 12).map(i => `<div class="row tp-inj"><span>${playerLink(v.league, i.athlete, (i.athlete || {}).displayName || "")} <span class="small muted">${esc(((i.athlete || {}).position || {}).abbreviation || "")}</span></span><span class="inj ${/out|reserve/i.test(i.status || "") ? "out" : /doubt/i.test(i.status || "") ? "doubt" : "q"}">${esc(i.status || "")}</span></div>`).join("")}`).join("")));
     }
     if (parts.length === 1) parts.push(`<div class="empty">${pre ? "Stats show up once the game starts." : "No stats for this game yet."}</div>`);
     box.innerHTML = parts.join("");

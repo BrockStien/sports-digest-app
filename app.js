@@ -551,7 +551,8 @@
     const first = !state.sub;
     if (state.tab === "team" && !state.teamView) state.tab = "sched";
     if (state.tab === "game" && !state.gameView) state.tab = "today";
-    if (!["today", "sched", "news", "chat", "teams", "admin", "team", "game"].includes(state.tab) || (state.tab === "chat" && state.chat.ok === false) || (state.tab === "admin" && (!state.isAdmin || first))) state.tab = "today";
+    if (state.tab === "player" && !state.playerView) state.tab = "today";
+    if (!["today", "sched", "news", "chat", "teams", "admin", "team", "game", "player"].includes(state.tab) || (state.tab === "chat" && state.chat.ok === false) || (state.tab === "admin" && (!state.isAdmin || first))) state.tab = "today";
     const tab = (key, icon, label) =>
       `<button data-tab="${key}" ${state.tab === key ? 'aria-current="page"' : ""}>${icon}${label}</button>`;
     $app.innerHTML = `
@@ -575,6 +576,7 @@
     else if (state.tab === "admin") renderAdmin();
     else if (state.tab === "team") renderTeamPage();
     else if (state.tab === "game") renderGamePage();
+    else if (state.tab === "player") renderPlayerPage();
     else renderToday();
     paintChatBadge();
   }
@@ -1729,11 +1731,11 @@
       </div>
       ${v.pickem ? "" : sec("upcoming", "Upcoming", d.upcoming.length, d.upcoming.length ? d.upcoming.map(gameRow).join("") : `<div class="row muted">No upcoming games scheduled.</div>`)}
       ${sec("recent", "Recent results", d.recent.length, d.recent.length ? d.recent.map(gameRow).join("") : `<div class="row muted">No games yet this season.</div>`)}
-      ${sec("injuries", "Injuries", d.injuries.length, d.injuries.length ? d.injuries.map(p => `<div class="row tp-inj"><span>${esc(p.name)} <span class="small muted">${esc(p.pos)}</span></span><span class="inj ${injClass(p.status)}">${esc(p.status)}</span></div>`).join("")
+      ${sec("injuries", "Injuries", d.injuries.length, d.injuries.length ? d.injuries.map(p => `<div class="row tp-inj"><span>${playerLink(v.league, p.id ? { id: p.id, displayName: p.name } : null, p.name)} <span class="small muted">${esc(p.pos)}</span></span><span class="inj ${injClass(p.status)}">${esc(p.status)}</span></div>`).join("")
           : `<div class="row muted">No injuries reported.</div>`)}
       ${d.news.length ? sec("news", "News", d.news.length, d.news.map(n => `<a class="row tp-news" href="${esc(n.link)}" target="_blank" rel="noopener"><div><strong>${esc(n.headline)}</strong>${n.description ? `<div class="small muted">${esc(n.description.slice(0, 140))}</div>` : ""}</div></a>`).join("")) : ""}
       ${sec("roster", "Roster", d.roster.reduce((n, g) => n + g.players.length, 0), d.roster.length ? d.roster.map(g => `<details class="tp-roster" data-sec="pos:${esc(g.name)}" ${secOpen("pos:" + g.name) ? "open" : ""}><summary>${esc(g.name)} <span class="small muted">${g.players.length}</span></summary>
-          ${g.players.map(p => `<div class="row tp-player"><span class="num">${esc(p.jersey || "")}</span><span class="nm">${esc(p.name)}</span><span class="small muted">${esc(p.pos)}</span>${p.status ? `<span class="inj ${injClass(p.status)}">${esc(p.status)}</span>` : ""}</div>`).join("")}</details>`).join("")
+          ${g.players.map(p => `<div class="row tp-player"><span class="num">${esc(p.jersey || "")}</span><span class="nm">${playerLink(v.league, p.id ? { id: p.id, displayName: p.name } : null, p.name)}</span><span class="small muted">${esc(p.pos)}</span>${p.status ? `<span class="inj ${injClass(p.status)}">${esc(p.status)}</span>` : ""}</div>`).join("")}</details>`).join("")
           : `<div class="row muted">Roster not available.</div>`)}`;
     // Remember which sections are open or closed (this phone only).
     box.querySelectorAll("details[data-sec]").forEach(dt => dt.addEventListener("toggle", () => {
@@ -1848,7 +1850,7 @@
     const la = leadersBy(tid(away)), lh = leadersBy(tid(home));
     const cats = [...new Set([...la, ...lh].map(c => c.displayName || c.name))].slice(0, 6);
     if (cats.length) {
-      const pick = (list, cat) => { const c = list.find(x => (x.displayName || x.name) === cat); const l = c && (c.leaders || [])[0]; return l ? `<div class="gp-leader"><b>${esc(((l.athlete || {}).shortName) || ((l.athlete || {}).displayName) || "")}</b><span class="small muted">${esc(l.displayValue || "")}</span></div>` : `<div class="gp-leader muted">—</div>`; };
+      const pick = (list, cat) => { const c = list.find(x => (x.displayName || x.name) === cat); const l = c && (c.leaders || [])[0]; return l ? `<div class="gp-leader"><b>${playerLink(v.league, l.athlete, ((l.athlete || {}).shortName) || ((l.athlete || {}).displayName) || "")}</b><span class="small muted">${esc(l.displayValue || "")}</span></div>` : `<div class="gp-leader muted">—</div>`; };
       parts.push(sec("g-leaders", pre ? "Season leaders" : "Top performers", "", `<div class="gp-lrow gp-lhead small muted"><span>${esc(tshort(away))}</span><span>${esc(tshort(home))}</span></div>`
         + cats.map(cat => `<div class="gp-lrow"><div class="gp-lcat small muted">${esc(cat)}</div><div class="gp-lpair">${pick(la, cat)}${pick(lh, cat)}</div></div>`).join("")));
     }
@@ -1885,7 +1887,7 @@
       const nice = n => ({ passing: "Passing", rushing: "Rushing", receiving: "Receiving", fumbles: "Fumbles", defensive: "Defense", interceptions: "Interceptions", kickReturns: "Kick returns", puntReturns: "Punt returns", kicking: "Kicking", punting: "Punting", forwards: "Forwards", defenses: "Defense", goalies: "Goalies", skaters: "Skaters", batting: "Batting", pitching: "Pitching" })[n] || (n ? n[0].toUpperCase() + n.slice(1) : "Players");
       parts.push(sec(k, `${tname(c)} players`, groups.reduce((n, g) => n + g.athletes.length, 0), groups.map(g => `<div class="gp-group">${esc(nice(g.name || g.text))}</div>
         <div class="gp-scroll"><table class="stand gp-box"><thead><tr><th class="tm">Player</th>${(g.labels || []).map(l => `<th>${esc(l)}</th>`).join("")}</tr></thead><tbody>
-        ${g.athletes.map(a => `<tr${a.starter ? ' class="starter"' : ""}><td class="tm">${esc((a.athlete || {}).shortName || (a.athlete || {}).displayName || "")}${(a.athlete || {}).position && (a.athlete.position.abbreviation) ? ` <span class="small muted">${esc(a.athlete.position.abbreviation)}</span>` : ""}</td>${(a.stats || []).map(x => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}
+        ${g.athletes.map(a => `<tr${a.starter ? ' class="starter"' : ""}><td class="tm">${playerLink(v.league, a.athlete, (a.athlete || {}).shortName || (a.athlete || {}).displayName || "")}${(a.athlete || {}).position && (a.athlete.position.abbreviation) ? ` <span class="small muted">${esc(a.athlete.position.abbreviation)}</span>` : ""}</td>${(a.stats || []).map(x => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}
         </tbody></table></div>`).join("")));
     }
     // Before the game: injuries
@@ -1893,13 +1895,128 @@
       const inj = c => (((d.injuries || []).find(t => String((t.team || {}).id) === tid(c)) || {}).injuries || []);
       const list = [away, home].map(c => ({ c, items: inj(c) })).filter(x => x.items.length);
       if (list.length) parts.push(sec("g-injuries", "Injuries", list.reduce((n, x) => n + x.items.length, 0), list.map(x => `<div class="gp-group">${esc(tname(x.c))}</div>
-        ${x.items.slice(0, 12).map(i => `<div class="row tp-inj"><span>${esc((i.athlete || {}).displayName || "")} <span class="small muted">${esc(((i.athlete || {}).position || {}).abbreviation || "")}</span></span><span class="inj ${/out|reserve/i.test(i.status || "") ? "out" : /doubt/i.test(i.status || "") ? "doubt" : "q"}">${esc(i.status || "")}</span></div>`).join("")}`).join("")));
+        ${x.items.slice(0, 12).map(i => `<div class="row tp-inj"><span>${playerLink(v.league, i.athlete, (i.athlete || {}).displayName || "")} <span class="small muted">${esc(((i.athlete || {}).position || {}).abbreviation || "")}</span></span><span class="inj ${/out|reserve/i.test(i.status || "") ? "out" : /doubt/i.test(i.status || "") ? "doubt" : "q"}">${esc(i.status || "")}</span></div>`).join("")}`).join("")));
     }
     if (parts.length === 1) parts.push(`<div class="empty">${pre ? "Stats show up once the game starts." : "No stats for this game yet."}</div>`);
     box.innerHTML = parts.join("");
     box.querySelectorAll("details[data-sec]").forEach(dt => dt.addEventListener("toggle", () => {
       const m = { ...(store.get("teamSecs") || {}) }; m[dt.dataset.sec] = dt.open; store.set("teamSecs", m);
     }));
+  }
+
+  // ==================================================== 05b-player.js
+  // ------------------------------------------------------------ player pages
+  // ESPN's athlete data: /athletes/{id} (bio, injuries) and /athletes/{id}/overview (stats, game log, latest note).
+  // No photos: a jersey number in a team-colored circle stands in for one.
+  const ATHLETE = "https://site.web.api.espn.com/apis/common/v3/sports";
+  state.playerPages = {};
+  function openPlayer(key, name = "") {
+    const [league, id] = key.split(":");
+    if (!LEAGUE[league] || !/^\d{1,12}$/.test(id || "")) return;
+    const again = state.tab === "player";
+    // Back button label: the game ("Falcons @ Vikings") or team you came from.
+    let fromTitle = "Back";
+    if (state.tab === "game" && state.gameView) {
+      const cs = ((((state.gamePages[`${state.gameView.league}:${state.gameView.id}`] || {}).data || {}).header || {}).competitions || [{}])[0].competitors || [];
+      const nm = h => { const t = (cs.find(c => c.homeAway === h) || {}).team || {}; return t.shortDisplayName || t.name || t.abbreviation || (t.displayName || "").split(" ").pop(); };
+      fromTitle = nm("away") && nm("home") ? `${nm("away")} @ ${nm("home")}` : "Game";
+    } else if (state.tab === "team" && state.teamView) fromTitle = ((((state.teamPages[`${state.teamView.league}:${state.teamView.id}`] || {}).data || {}).team || {}).short) || "Team";
+    state.playerView = { league, id, name,
+      from: again ? (state.playerView || {}).from : state.tab, fromTitle: again ? (state.playerView || {}).fromTitle : fromTitle,
+      y: again ? (state.playerView || {}).y : window.scrollY, split: 0, allStats: false };
+    state.tab = "player"; renderApp(); window.scrollTo(0, 0);
+  }
+  $app.addEventListener("click", e => {
+    const p = e.target.closest("[data-player]");
+    if (p) { e.preventDefault(); e.stopPropagation(); openPlayer(p.dataset.player, p.dataset.name || p.textContent.trim()); }
+  }, true);
+  // A tappable name (blue, with ›) for a player with an ESPN id.
+  const playerLink = (league, a, label) => a && a.id && LEAGUE[league]
+    ? `<button type="button" class="pl-link" data-player="${esc(league)}:${esc(String(a.id))}" data-name="${esc(a.displayName || label || "")}">${esc(label)}</button>`
+    : esc(label);
+  async function loadPlayerPage(force) {
+    const v = state.playerView, key = `${v.league}:${v.id}`, cur = state.playerPages[key];
+    if (cur && (cur.loading || (!force && Date.now() - cur.at < 5 * 60e3))) return;
+    state.playerPages[key] = { ...(cur || {}), loading: true };
+    const r = document.getElementById("refresh"); if (r) r.classList.add("spin");
+    try {
+      const base = `${ATHLETE}/${LEAGUE[v.league].path}/athletes/${encodeURIComponent(v.id)}`;
+      const [bio, ov] = await Promise.all([getJSON(base), getJSON(`${base}/overview`).catch(() => ({}))]);
+      state.playerPages[key] = { at: Date.now(), bio: bio.athlete || {}, ov: ov || {} };
+    } catch (err) { state.playerPages[key] = { ...(cur || {}), at: Date.now(), loading: false, err: String(err.message || err) }; }
+    if (state.tab === "player" && state.playerView && `${state.playerView.league}:${state.playerView.id}` === key) paintPlayerPage();
+  }
+  function renderPlayerPage() {
+    const v = state.playerView;
+    document.getElementById("view").innerHTML = `
+      <header class="top sticky-top">
+        <div><button class="btn link back" type="button" id="playerBack">‹ ${esc((v.fromTitle || "Back").trim().slice(0, 32))}</button></div>
+        <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
+      </header>
+      <div id="playerPage"><div class="empty">Loading ${esc(v.name || "player")}…</div></div>`;
+    document.getElementById("playerBack").onclick = () => { state.tab = v.from || "today"; renderApp(); restoreScroll(v.y); };
+    document.getElementById("refresh").onclick = () => loadPlayerPage(true);
+    paintPlayerPage();
+    loadPlayerPage(false);
+  }
+  // Which stats to show in the game log: the first three of these the sport has.
+  const LOG_PICK = ["G", "A", "PTS", "REB", "AST", "SV", "GA", "SV%", "REC", "C/ATT", "CMP", "CAR", "YDS", "TD", "INT", "TOT", "SACK", "H", "HR", "RBI", "IP", "ER", "K", "MIN"];
+  // The 6 headline stats (in ESPN's order): the first 6 of these the player has. "All stats" shows the rest.
+  const GRID_PICK = ["PTS", "REB", "AST", "FG%", "3P%", "STL", "G", "A", "+/-", "W", "GAA", "SV%", "SO", "CMP", "ATT", "YDS", "TD", "INT", "RTG",
+    "REC", "TGTS", "AVG", "LNG", "CAR", "TOT", "SOLO", "SACK", "FF", "H", "HR", "RBI", "R", "AB", "OBP", "L", "ERA", "SV", "IP", "WHIP", "BB", "GP", "MIN", "S"];
+  const splitName = n => /regular/i.test(n) ? "Season" : /last/i.test(n) ? "Last 5" : /career/i.test(n) ? "Career" : /post/i.test(n) ? "Playoffs" : n;
+  function paintPlayerPage() {
+    const box = document.getElementById("playerPage");
+    if (!box) return;
+    const v = state.playerView, d = state.playerPages[`${v.league}:${v.id}`];
+    const r = document.getElementById("refresh"); if (r && d && !d.loading) r.classList.remove("spin");
+    if (!d || !d.bio) { if (d && d.err) box.innerHTML = `<div class="empty">Couldn't load this player. Tap ↻ to try again.</div>`; return; }
+    const a = d.bio, ov = d.ov || {}, team = a.team || {};
+    const color = team.color ? `#${String(team.color).replace(/[^0-9a-f]/gi, "").slice(0, 6)}` : "var(--accent)";
+    const inj = (a.injuries || [])[0];
+    const injDetail = inj ? [inj.details && (inj.details.type || inj.details.detail), inj.details && inj.details.returnDate ? `expected back ${new Date(inj.details.returnDate).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}` : ""].filter(Boolean).join(" · ") : "";
+    const status = inj ? inj.status || (a.status || {}).name : (a.status || {}).name || "";
+    const bad = inj && /out|reserve|doubt|question|day-to-day|suspend/i.test(inj.status || "");
+    const facts = [a.age ? `Age ${a.age}` : "", a.displayHeight, a.displayWeight, (a.college || {}).name || (a.birthPlace && a.birthPlace.country !== "USA" ? a.birthPlace.country : "")].filter(Boolean);
+    // Stats: season / last games / career (ESPN's projections left out).
+    const st = ov.statistics || {}, splits = (st.splits || []).filter(s => !/project/i.test(s.displayName || ""));
+    const si = Math.min(v.split || 0, Math.max(0, splits.length - 1)), sp = splits[si];
+    const labels = st.labels || [], names = st.displayNames || st.names || [];
+    const cells = sp ? labels.map((l, i) => ({ l, n: names[i] || l, v: (sp.stats || [])[i] })).filter(c => c.v != null && c.v !== "") : [];
+    const top = new Set(); for (const k of GRID_PICK) { const i = cells.findIndex(c => c.l === k); if (i >= 0 && top.size < 6) top.add(i); }
+    const shown = v.allStats ? cells : cells.filter((c, i) => top.has(i));
+    const grid = shown.map(c => `<div title="${esc(c.n)}"><b>${esc(c.v)}</b><span>${esc(v.allStats ? c.n : c.l)}</span></div>`).join("");
+    // Latest note and recent games.
+    const note = ov.rotowire && (ov.rotowire.headline || ov.rotowire.description) ? { text: ov.rotowire.headline || ov.rotowire.description, at: ov.rotowire.published }
+      : (ov.news || [])[0] ? { text: ov.news[0].headline, at: ov.news[0].published } : null;
+    const gl = ov.gameLog || {}, glStats = (gl.statistics || [])[0] || {}, glLabels = glStats.labels || [];
+    const cols = LOG_PICK.filter(l => glLabels.includes(l)).slice(0, 3);
+    const games = (glStats.events || []).slice(0, 5).map(ev => {
+      const info = (gl.events || {})[ev.eventId] || {};
+      const when = info.gameDate ? new Date(info.gameDate).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
+      const res = info.gameResult ? `<span class="${info.gameResult === "W" ? "w" : info.gameResult === "L" ? "l" : ""}">${esc(info.gameResult)} ${esc(info.score || "")}</span>` : esc(info.score || "");
+      return `<tr class="tap-game" data-game="${esc(v.league)}:${esc(ev.eventId)}"><td class="tm">${esc(when)} ${esc(info.atVs || "")} ${esc((info.opponent || {}).abbreviation || "")}</td><td>${res}</td>${cols.map(c => `<td>${esc((ev.stats || [])[glLabels.indexOf(c)] ?? "")}</td>`).join("")}</tr>`;
+    }).join("");
+    box.innerHTML = `
+      <section class="card pp-bio">
+        <div class="pp-av" style="background:${esc(color)}">${esc(a.jersey || (a.displayName || "?").split(" ").map(w => w[0]).join("").slice(0, 2))}</div>
+        <div class="pp-who"><h1>${esc(a.displayName || v.name)}</h1>
+          <div class="small muted">${[((a.position || {}).abbreviation), a.jersey ? `#${a.jersey}` : ""].filter(Boolean).map(esc).join(" · ")}${team.id ? ` · <button type="button" class="pl-link" data-team="${esc(v.league)}:${esc(String(team.id))}">${esc(team.displayName || team.name || "")}</button>` : ""}</div>
+          ${facts.length ? `<div class="small muted">${facts.map(esc).join(" · ")}</div>` : ""}
+          ${status ? `<span class="pp-status ${bad ? "bad" : "ok"}">● ${esc(status)}${injDetail ? ` · ${esc(injDetail)}` : ""}</span>` : ""}
+          ${inj && (inj.shortComment || inj.longComment) ? `<div class="small pp-injnote">${esc(inj.shortComment || inj.longComment)}</div>` : ""}
+        </div>
+      </section>
+      ${cells.length ? `<section class="card"><div class="card-head">Stats<span>${esc(splitName((sp && sp.displayName) || ""))}</span></div>
+        ${splits.length > 1 ? `<div class="seg pp-seg" role="group" aria-label="Which stats">${splits.map((s, i) => `<button type="button" data-split="${i}" aria-pressed="${i === si}">${esc(splitName(s.displayName || ""))}</button>`).join("")}</div>` : ""}
+        <div class="pp-grid">${grid}</div>
+        ${cells.length > shown.length || v.allStats ? `<button type="button" class="btn link small pp-more" id="ppAll">${v.allStats ? "Fewer stats" : `All ${cells.length} stats`}</button>` : ""}
+      </section>` : `<section class="card"><div class="row muted">No stats yet this season.</div></section>`}
+      ${note ? `<section class="card"><div class="card-head">Latest${note.at ? `<span>${esc(new Date(note.at).toLocaleDateString("en-US", { month: "short", day: "numeric" }))}</span>` : ""}</div><div class="pp-note">${esc(note.text)}<div class="small muted">via ESPN</div></div></section>` : ""}
+      ${games ? `<section class="card"><div class="card-head">Last ${Math.min(5, (glStats.events || []).length)} games<span>Tap a game for its stats</span></div>
+        <table class="stand pp-log"><thead><tr><th class="tm">Game</th><th></th>${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${games}</tbody></table></section>` : ""}`;
+    box.querySelectorAll("[data-split]").forEach(b => b.onclick = () => { v.split = +b.dataset.split; paintPlayerPage(); });
+    const all = document.getElementById("ppAll"); if (all) all.onclick = () => { v.allStats = !v.allStats; paintPlayerPage(); };
   }
 
   // ==================================================== 06-pickem.js

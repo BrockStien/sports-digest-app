@@ -155,7 +155,7 @@ async function teamPage(league: string, id: string) {
   for (const g of lists) {
     const players = g.items.map((a: any) => {
       const inj = (a.injuries ?? [])[0];
-      const p = { name: a.displayName ?? a.fullName ?? "?", pos: a.position?.abbreviation ?? "", jersey: a.jersey ?? "", age: a.age ?? null,
+      const p = { id: String(a.id ?? ""), name: a.displayName ?? a.fullName ?? "?", pos: a.position?.abbreviation ?? "", jersey: a.jersey ?? "", age: a.age ?? null,
         status: inj?.status ?? "", headshot: a.headshot?.href ?? "" };
       if (inj?.status) injuries.push({ name: p.name, pos: p.pos, status: inj.status, date: inj.date ?? "" });
       return p;

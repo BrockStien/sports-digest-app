@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 const dir = new URL("./src/", import.meta.url);
 const read = f => readFileSync(new URL(f, dir), "utf8");
-const parts = readdirSync(dir).filter(f => /^\d\d-.*\.js$/.test(f)).sort();
+const parts = readdirSync(dir).filter(f => /^\d\d[a-z]?-.*\.js$/.test(f)).sort();
 const body = parts.map(f => `\n  // ==================================================== ${f}\n` +
   read(f).split("\n").filter((l, i) => !(i < 2 && l.startsWith("// "))).join("\n").replace(/\n+$/, "\n")).join("");
 const out = read("_header.js") + body + read("_footer.js");
