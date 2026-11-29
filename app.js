@@ -392,7 +392,7 @@
     if (data && data.theme) applyTheme(data.theme);
     if (data) syncPhone();          // keep this phone's notification sign-up current
     const joinCode = (location.hash.match(/^#join=([0-9a-fA-F]{6,32})$/) || [])[1] || store.get("pendingJoin");
-    const chatLink = location.hash.match(/^#chat\/([0-9a-f-]{36})(?:\/([a-z0-9]{2,8}:\d+|general))?$/);
+    const chatLink = location.hash.match(/^#chat\/([0-9a-f-]{36})(?:\/([a-z0-9]{2,8}:\d+|general|pickem)(?:\/([a-z]{3,5}))?)?$/);
     if (location.hash === "#admin") state.wantAdmin = true;
     state.tab = data ? (location.hash === "#games" ? "today" : (store.get("tab") || "today")) : "teams";
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
@@ -401,7 +401,7 @@
     checkAdmin();
     if (data && joinCode) handleJoin(joinCode.toLowerCase());
     else if (joinCode) store.set("pendingJoin", joinCode);          // finish signing up first, then join
-    else if (data && chatLink) openGroup(chatLink[1], chatLink[2] || null);
+    else if (data && chatLink) { if (chatLink[2] === "pickem") state.pk = { groupId: chatLink[1], view: "picks", setup: false, contest: chatLink[3] }; openGroup(chatLink[1], chatLink[2] || null); }
   }
 
   function renderNotConfigured() {
@@ -2606,7 +2606,7 @@
 
   async function loadGroups() {
     const { data, error } = await sb.from("group_members")
-      .select("group_id, role, chat_notify, last_read_at, display_name, groups(id, name, invite_code, created_by, pickem)")
+      .select("group_id, role, chat_notify, pk_remind, last_read_at, display_name, groups(id, name, invite_code, created_by, pickem)")
       .eq("user_id", me());
     if (error) {
       // Chat tables not created yet (chat-setup.sql not run): hide chat quietly.
@@ -2790,6 +2790,10 @@
         <select id="chatNotify" aria-label="Phone alerts for this group">
           ${[["all", "Every message"], ["mentions", "When I'm @mentioned"], ["off", "Off"]].map(([k, l]) => `<option value="${k}" ${g.my.chat_notify === k ? "selected" : ""}>${l}</option>`).join("")}
         </select></div>${notifyNote}
+      ${pkContests(g.pickem).length ? `<div class="switch-row" style="padding:10px 0"><div class="txt"><div>Pick'em reminders</div><div class="small muted">30 minutes before the day's first game, if you still have picks to make</div></div>
+        <select id="pkRemind" aria-label="Pick'em reminders">
+          <option value="on" ${g.my.pk_remind !== false ? "selected" : ""}>On</option><option value="off" ${g.my.pk_remind === false ? "selected" : ""}>Off</option>
+        </select></div>` : ""}
       <div class="switch-row" style="padding:10px 0"><div class="txt"><div>My name here</div></div>
         <input type="text" id="myName" maxlength="40" value="${esc(g.my.display_name)}" style="width:150px;height:38px" aria-label="My name in this group"></div>
       <div class="label" style="margin-top:12px">People (${state.chat.members.length})</div>
@@ -2818,6 +2822,14 @@
       if (error) return toast(error.message);
       g.my.chat_notify = v;
       toast(v === "off" ? "No phone alerts from this group." : v === "all" ? "You'll get every message." : "You'll get alerts when someone @mentions you.");
+    };
+    const pr = document.getElementById("pkRemind");
+    if (pr) pr.onchange = async e => {
+      const on = e.target.value === "on";
+      const { error } = await sb.from("group_members").update({ pk_remind: on }).eq("group_id", g.id).eq("user_id", me());
+      if (error) return toast(error.message);
+      g.my.pk_remind = on;
+      toast(on ? "You'll get a reminder when you have picks to make." : "No Pick'em reminders from this group.");
     };
     document.getElementById("myName").onchange = async e => {
       const v = e.target.value.trim().slice(0, 40);
@@ -3552,11 +3564,12 @@
   // Tapping a notification opens .../#games, possibly in an already-open app.
   window.addEventListener("hashchange", () => {
     const j = location.hash.match(/^#join=([0-9a-fA-F]{6,32})$/);
-    const c = location.hash.match(/^#chat\/([0-9a-f-]{36})(?:\/([a-z0-9]{2,8}:\d+|general))?$/);
+    const c = location.hash.match(/^#chat\/([0-9a-f-]{36})(?:\/([a-z0-9]{2,8}:\d+|general|pickem)(?:\/([a-z]{3,5}))?)?$/);
     if (j || c) {
       history.replaceState(null, "", location.pathname + location.search);
       if (!state.sub) { if (j) store.set("pendingJoin", j[1]); return; }
-      if (j) handleJoin(j[1].toLowerCase()); else openGroup(c[1], c[2] || null);
+      if (j) handleJoin(j[1].toLowerCase());
+      else { if (c[2] === "pickem") state.pk = { groupId: c[1], view: "picks", setup: false, contest: c[3] }; openGroup(c[1], c[2] || null); }
       return;
     }
     if (location.hash === "#admin") {

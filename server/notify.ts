@@ -632,6 +632,7 @@ export function chatAlertsFor(msgs: ChatMsg[], members: Member[], groupNames: Ma
   const out = new Map<string, { user: string; title: string; body: string; tag: string; url: string; count: number; mentioned: boolean }>();
   const name = (g: string, u: string | null) => members.find(m => m.group_id === g && m.user_id === u)?.display_name ?? "Someone";
   for (const m of msgs) {
+    if (m.app?.kind === "lock") continue;   // "picks locked" posts sit quietly in the chat (no phone alert)
     for (const mem of members) {
       if (mem.group_id !== m.group_id || mem.user_id === m.user_id || mem.chat_notify === "off") continue;
       const mentioned = mentions(m.body, mem.display_name);
@@ -884,6 +885,70 @@ export function weekStart(t: number): { ymd: string; at: number } {
   return { ymd, at };
 }
 
+export const chicagoYmd = (t: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(t));
+
+// ============================================================ pick'em reminders
+// 30 minutes before the day's first game in each Pick'em, a phone alert to members (reminders on) who still
+// have games to pick today. Checked every 5 minutes.
+type DayGame = { id: string; league: string; start: number; teams: string[] };
+export function remindText(name: string, group: string, left: number, first: number, tz: string) {
+  const at = new Intl.DateTimeFormat("en-US", { timeZone: tz || "America/Chicago", hour: "numeric", minute: "2-digit" }).format(new Date(first));
+  return { title: `🏆 ${name} Pick'em · ${group}`, body: `You have ${left} game${left === 1 ? "" : "s"} to pick today. The first starts at ${at}.` };
+}
+async function remindRun(d: Deps, phones: Map<string, any[]>, outbox: { userId: string; payload: any; ttl: number }[], log: any) {
+  const { data: groups } = await d.db.from("groups").select("id,name,pickem");
+  const live = ((groups ?? []) as any[]).filter(g => contestsOf(g.pickem).length);
+  if (!live.length) return;
+  const ymd = chicagoYmd(d.now), compact = ymd.replace(/-/g, "");
+  const boards = new Map<string, Promise<DayGame[]>>();   // league -> today's games (one ESPN call per league per run)
+  const today = (lg: string) => {
+    if (!boards.has(lg)) boards.set(lg, (async () => {
+      const L = LEAGUES[lg];
+      if (!L) return [];
+      const j = await d.fetchJSON(`${ESPN}/${L.path}/scoreboard?${new URLSearchParams({ ...(L.params ?? {}), dates: compact })}`);
+      return ((j?.events ?? []) as any[]).map(e => {
+        const cs = e.competitions?.[0]?.competitors ?? [];
+        const ranked = cs.some((c: any) => c?.curatedRank?.current && c.curatedRank.current <= 25);
+        return { id: String(e.id), league: lg, start: Date.parse(e.date), teams: cs.map((c: any) => String(c?.team?.id ?? "")), ranked, st: e.status?.type?.name ?? "" };
+      }).filter((g: any) => Number.isFinite(g.start) && chicagoYmd(g.start) === ymd && !/POSTPONED|CANCELED/.test(g.st) && (!(lg === "cfb" || lg === "cbb") || g.ranked));
+    })().catch(err => { log.errors.push(`pickem reminder ${lg}: ${err}`); return []; }));
+    return boards.get(lg)!;
+  };
+  for (const g of live) {
+    const { data: mem } = await d.db.from("group_members").select("user_id,pk_remind").eq("group_id", g.id);
+    const who = ((mem ?? []) as any[]).filter(m => m.pk_remind !== false && phones.has(m.user_id)).map(m => m.user_id);
+    if (!who.length) continue;
+    for (const contest of contestsOf(g.pickem)) {
+      const key = `pk:remind:${g.id}:${contest}:${ymd}`;
+      let games: DayGame[] = [];
+      if (contest === "teams") {
+        const teams = ((g.pickem ?? {}).teams ?? []) as any[];
+        for (const lg of [...new Set(teams.map(t => t.league))]) {
+          const ids = new Set(teams.filter(t => t.league === lg).map(t => String(t.id)));
+          games.push(...(await today(lg)).filter(x => x.teams.some(t => ids.has(t))));
+        }
+      } else games = await today(contest);
+      if (!games.length) continue;
+      const first = Math.min(...games.map(x => x.start));
+      if (d.now < first - 35 * 60e3 || d.now >= first - 20 * 60e3) continue;   // ~30 minutes before
+      if ((await seenGet(d, [key])).has(key)) continue;
+      await seenSet(d, [{ key, value: "1" }]);
+      const { data: picks } = await d.db.from("pickem_picks").select("user_id,league,event_id").eq("group_id", g.id).eq("contest", contest)
+        .in("event_id", games.map(x => x.id));
+      const have = new Set(((picks ?? []) as any[]).map(p => `${p.user_id}|${p.league}:${p.event_id}`));
+      const { data: subs } = await d.db.from("subscribers").select("id,timezone").in("id", who);
+      const tz = new Map(((subs ?? []) as any[]).map(s => [s.id, s.timezone]));
+      for (const u of who) {
+        const left = games.filter(x => x.start > d.now && !have.has(`${u}|${x.league}:${x.id}`)).length;
+        if (!left) continue;
+        const t = remindText(CONTEST_NAME[contest] ?? "Pick'em", g.name, left, first, tz.get(u) ?? "America/Chicago");
+        outbox.push({ userId: u, ttl: 30 * 60, payload: { ...t, tag: `pk-remind-${g.id}-${contest}`, url: `${d.appUrl}#chat/${g.id}/pickem/${contest}` } });
+        log.pkRemind = (log.pkRemind ?? 0) + 1;
+      }
+    }
+  }
+}
+
 async function postingGroups(d: Deps, ids: string[]): Promise<Set<string>> {
   if (!ids.length) return new Set();
   const { data } = await d.db.from("groups").select("id,pickem").in("id", ids);
@@ -915,7 +980,13 @@ async function socialRun(d: Deps, log: any) {
     const seen = await seenGet(d, [...new Set(ps.map(keyOf))]);
     const ready = ps.filter(p => !seen.has(keyOf(p)));   // even a game only one person picked gets a post
     if (!ready.length) continue;
-    const post = forContest(lockPost(ready, await memberNames(d, gid)), contest);
+    // NFL / college football: a post per kickoff window (a few a week). Everything else plays most nights,
+    // so only the day's first kickoff gets a post; later games lock quietly.
+    const dayKey = `pk:lockday:${gid}:${contest}:${chicagoYmd(d.now)}`;
+    if (!OFFICIAL_WEEKS[contest] && (await seenGet(d, [dayKey])).has(dayKey)) { await seenSet(d, [...new Set(ready.map(keyOf))].map(key => ({ key, value: "1" }))); continue; }
+    let post = forContest(lockPost(ready, await memberNames(d, gid)), contest);
+    if (post && !OFFICIAL_WEEKS[contest]) post = { ...post, title: post.title.replace("picks locked", "picks are locked for today"), body: post.body + " Later games lock when they start." };
+    if (!OFFICIAL_WEEKS[contest]) await seenSet(d, [{ key: dayKey, value: "1" }]);
     if (post) { await postToGroup(d, gid, post); log.pkPosts = (log.pkPosts ?? 0) + 1; }
     await seenSet(d, [...new Set(ready.map(keyOf))].map(key => ({ key, value: "1" })));
   }
@@ -1020,6 +1091,7 @@ export async function run(d: Deps) {
   try { await chatRun(d, phones, log, chatOutbox); } catch (err) { log.errors.push("chat: " + err); }
   if (new Date(d.now).getUTCMinutes() % 5 === 2) { try { await pickemRun(d, log); } catch (err) { log.errors.push("pickem: " + err); } }
   try { await socialRun(d, log); } catch (err) { log.errors.push("pickem posts: " + err); }
+  if (new Date(d.now).getUTCMinutes() % 5 === 4) { try { await remindRun(d, phones, chatOutbox, log); } catch (err) { log.errors.push("pickem reminders: " + err); } }
   const sendTo = async (userId: string, payload: any, opts: { TTL: number; urgency: string; topic?: string }, dead: string[]) => {
     for (const ph of phones.get(userId) ?? []) {
       try { await d.send(ph, JSON.stringify(payload), opts); log.sent++; }
