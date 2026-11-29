@@ -72,7 +72,8 @@ async function divisions(league: string): Promise<Map<string, { conf: string; te
   return out;
 }
 
-// Golfers in this week's field, F1 / NASCAR drivers in the standings, fighters on upcoming cards.
+// Golfers who played this season's recent tournaments (and this week's field), F1 / NASCAR drivers in the
+// standings, and every fighter on this year's UFC cards (plus last year's early in the year).
 async function athletes(league: string) {
   const people = new Map<string, any>();
   const add = (a: any, id?: string) => {
@@ -84,8 +85,26 @@ async function athletes(league: string) {
     const drivers = (data?.children ?? []).find((c: any) => !/constructor/i.test(c.name || "")) ?? data?.children?.[0];
     for (const e of drivers?.standings?.entries ?? []) add(e.athlete, e.athlete?.id);
   } else {
-    const data = await espn(`https://site.api.espn.com/apis/site/v2/sports/${PATHS[league]}/scoreboard`);
-    for (const ev of data?.events ?? []) for (const c of ev?.competitions ?? []) for (const p of c?.competitors ?? []) add(p.athlete, p.id);
+    const SB = `https://site.api.espn.com/apis/site/v2/sports/${PATHS[league]}/scoreboard`;
+    const fromBoard = (data: any) => { for (const ev of data?.events ?? []) for (const c of ev?.competitions ?? []) for (const p of c?.competitors ?? []) add(p.athlete, p.id); };
+    const now = new Date();
+    if (league === "ufc") {
+      // One call per year returns every card with its full fight list.
+      const years = [now.getUTCFullYear(), ...(now.getUTCMonth() < 4 ? [now.getUTCFullYear() - 1] : [])];
+      for (const y of years) fromBoard(await espn(`${SB}?dates=${y}`).catch(() => null));
+    } else {
+      // Golf: this week's field, then the fields of the last 8 finished tournaments (offseason included).
+      const cur = await espn(SB).catch(() => null);
+      fromBoard(cur);
+      const done = ((cur?.leagues?.[0]?.calendar ?? []) as any[])
+        .filter(c => c?.id && Date.parse(c.endDate) < now.getTime()).slice(-8);
+      const ymd = (iso: string) => iso.slice(0, 10).replace(/-/g, "");
+      await Promise.all(done.map(async c => {
+        const byEvent = await espn(`${SB}?event=${c.id}`).catch(() => null);
+        if ((byEvent?.events ?? []).some((e: any) => String(e.id) === String(c.id))) return fromBoard(byEvent);
+        fromBoard(await espn(`${SB}?dates=${ymd(c.startDate)}`).catch(() => null));
+      }));
+    }
   }
   return [...people.values()];
 }

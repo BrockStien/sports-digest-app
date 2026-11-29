@@ -936,7 +936,7 @@
     });
   }
 
-  // "Not listed? Add a golfer or driver" (lists only show this week's golf field and current drivers).
+  // "Not listed? Type a golfer or fighter": anyone can still be added by name.
   function peoplePlaceholder(d) {
     const kinds = [...new Set(d.leagues.filter(isPeople).map(k => PEOPLE[LEAGUE[k].kind]))];
     return `Not listed? Type a ${kinds.join(" or ") || "name"}`;
@@ -1021,6 +1021,37 @@
       : `<div class="small muted" style="padding:10px 12px">${loading ? "Loading teams…" : "No teams match. Check the spelling, or make sure that league is checked above."}</div>`;
     box.classList.remove("hidden");
     box.querySelectorAll("[data-hit]").forEach(b => b.onclick = () => addFavorite(hits[+b.dataset.hit].name));
+    // Golf and UFC: also ask ESPN's player search, so anyone can be found (not just recent fields and cards).
+    const peopleOn = d.leagues.filter(k => ESPN_PEOPLE[k]);
+    if (peopleOn.length && q.length >= 3) espnPeople(q, peopleOn).then(found => {
+      if ((document.getElementById("teamSearch") || {}).value?.trim().toLowerCase() !== q) return;   // typed more since
+      const seen = new Set([...hits.map(t => t.name.toLowerCase()), ...chosen]);
+      const extra = found.filter(f => !seen.has(f.name.toLowerCase())).slice(0, 10);
+      if (!extra.length) return;
+      if (!hits.length) box.innerHTML = "";
+      box.insertAdjacentHTML("beforeend", extra.map((f, i) => `<button type="button" data-espn="${i}"><span>${esc(f.name)}</span><span class="lg">${esc(LEAGUE[f.league].name)} · ESPN search</span></button>`).join(""));
+      box.querySelectorAll("[data-espn]").forEach(b => b.onclick = () => addFavorite(extra[+b.dataset.espn].name));
+    });
+  }
+  // ESPN player search (golfers, fighters). Results are cached for this visit.
+  const ESPN_PEOPLE = { pga: "pga", ufc: "ufc" };
+  const peopleCache = new Map();
+  let peopleTimer = null;
+  function espnPeople(q, leagues) {
+    const key = q + "|" + leagues.join(",");
+    if (peopleCache.has(key)) return Promise.resolve(peopleCache.get(key));
+    clearTimeout(peopleTimer);
+    return new Promise(res => { peopleTimer = setTimeout(async () => {
+      try {
+        const j = await getJSON(`https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(q)}&limit=25&type=player`);
+        const out = [];
+        for (const r of j.results || []) for (const c of r.contents || []) {
+          const lg = leagues.find(k => c.type === "player" && (c.defaultLeagueSlug === ESPN_PEOPLE[k] || (k === "ufc" && c.sport === "mma")));
+          if (lg && c.displayName) out.push({ name: c.displayName, league: lg });
+        }
+        peopleCache.set(key, out); res(out);
+      } catch (e) { res([]); }
+    }, 300); });
   }
 
   function clampInt(v, lo, hi, dflt) {
