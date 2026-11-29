@@ -714,14 +714,14 @@ async function pickemRun(d: Deps, log: any) {
       verdict = p => gradePick(p, game);
     } else if (/POSTPONED|CANCELED/.test(st.name ?? "") && d.now - start > 3 * 86400e3) verdict = () => "void";
     if (!verdict) continue;
-    const { data: picks } = await d.db.from("pickem_picks").select("group_id,user_id,team_id,team_name,matchup,updated_at")
+    const { data: picks } = await d.db.from("pickem_picks").select("group_id,user_id,contest,team_id,team_name,matchup,updated_at")
       .eq("league", ev.league).eq("event_id", ev.event_id).is("result", null);
     const winner = (comp.competitors ?? []).find((c: any) => c.winner);
     const graded: any[] = [];
     for (const p of (picks ?? []) as any[]) {
       const result = verdict(p);
       await d.db.from("pickem_picks").update({ result, winner_id: winner ? String(winner.id ?? winner.team?.id) : null, graded_at: new Date(d.now).toISOString() })
-        .eq("group_id", p.group_id).eq("user_id", p.user_id).eq("league", ev.league).eq("event_id", ev.event_id);
+        .eq("group_id", p.group_id).eq("user_id", p.user_id).eq("contest", p.contest).eq("league", ev.league).eq("event_id", ev.event_id);
       graded.push({ ...p, result });
       log.graded = (log.graded ?? 0) + 1;
     }
@@ -750,8 +750,18 @@ async function pickemRun(d: Deps, log: any) {
 // ============================================================ pick'em in the group chat
 // The app posts to each group's General chat (unless the owner turned it off): picks locking,
 // a lone pick that won, and Tuesday's weekly winner. Written as plain text too, for previews and alerts.
-type PickRow = { group_id: string; user_id: string; league: string; event_id: string; team_id: string; team_name: string; matchup: string; starts_at: string; result?: string | null };
-type Post = { title: string; body: string; lines?: string[]; action: "picks" | "results" | "board"; kind: string };
+// A group can run several Pick'ems (one per league, plus "teams"); each gets its own posts.
+export const CONTEST_NAME: Record<string, string> = { nfl: "NFL", cfb: "College Football", nba: "NBA", wnba: "WNBA", nhl: "NHL", mlb: "MLB", cbb: "College Hoops", teams: "Our Teams" };
+const contestsOf = (pickem: any): string[] => [...((pickem ?? {}).leagues ?? []), ...(((pickem ?? {}).teams ?? []).length ? ["teams"] : [])];
+type PickRow = { group_id: string; user_id: string; contest?: string; league: string; event_id: string; team_id: string; team_name: string; matchup: string; starts_at: string; result?: string | null };
+type Post = { title: string; body: string; lines?: string[]; action: "picks" | "results" | "board"; kind: string; contest?: string };
+// "🔒 Picks locked" -> "🔒 NFL picks locked" when we know which Pick'em it is.
+export function forContest(post: Post | null, contest?: string): Post | null {
+  if (!post || !contest || !CONTEST_NAME[contest]) return post;
+  const name = CONTEST_NAME[contest];
+  const title = post.kind === "lock" ? `🔒 ${name} picks locked` : post.kind === "upset" ? `🎯 ${name} upset alert` : post.title.replace(/^🏆 /, `🏆 ${name} · `);
+  return { ...post, title, contest };
+}
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const first = (n: string) => (n || "Someone").trim().split(/\s+/)[0];
 export function joinNames(ns: string[]) { return ns.length <= 1 ? (ns[0] ?? "") : ns.length === 2 ? `${ns[0]} and ${ns[1]}` : `${ns.slice(0, -1).join(", ")} and ${ns.at(-1)}`; }
@@ -791,14 +801,15 @@ async function upsetPosts(d: Deps, ev: { league: string; event_id: string }, com
   const cs = comp.competitors ?? [], w = cs.find((c: any) => c.winner), o = cs.find((c: any) => c !== w);
   if (!w || !o) return;
   const winnerId = String(w.id ?? w.team?.id), score = `${num(w.score)}–${num(o.score)}`;
-  const byGroup = new Map<string, PickRow[]>();
-  for (const p of graded) byGroup.set(p.group_id, [...(byGroup.get(p.group_id) ?? []), { ...p, league: ev.league, event_id: ev.event_id }]);
-  const groups = await postingGroups(d, [...byGroup.keys()]);
-  for (const [gid, ps] of byGroup) {
+  const byGroup = new Map<string, PickRow[]>();   // "group|contest"
+  for (const p of graded) { const k = `${p.group_id}|${p.contest ?? ""}`; byGroup.set(k, [...(byGroup.get(k) ?? []), { ...p, league: ev.league, event_id: ev.event_id }]); }
+  const groups = await postingGroups(d, [...new Set(graded.map(p => p.group_id))]);
+  for (const [gk, ps] of byGroup) {
+    const [gid, contest] = gk.split("|");
     if (!groups.has(gid)) continue;
-    const key = `pk:upset:${gid}:${ev.league}:${ev.event_id}`;
+    const key = `pk:upset:${gid}:${contest}:${ev.league}:${ev.event_id}`;
     if ((await seenGet(d, [key])).has(key)) continue;
-    const post = upsetPost(ps, winnerId, score, await memberNames(d, gid));
+    const post = forContest(upsetPost(ps, winnerId, score, await memberNames(d, gid)), contest);
     if (post) await postToGroup(d, gid, post);
     await seenSet(d, [{ key, value: "1" }]);
   }
@@ -865,30 +876,28 @@ async function memberNames(d: Deps, gid: string): Promise<Map<string, string>> {
 async function postToGroup(d: Deps, gid: string, post: Post) {
   const text = [post.title.replace(/^\S+\s/, "") + ": " + post.body, ...(post.lines ?? [])].join("\n");
   const { error } = await d.db.from("messages").insert({ group_id: gid, user_id: null, thread: "general", thread_title: "", body: text.slice(0, 1000),
-    app: { kind: post.kind, title: post.title, body: post.body, lines: post.lines ?? [], action: post.action } });
+    app: { kind: post.kind, title: post.title, body: post.body, lines: post.lines ?? [], action: post.action, contest: post.contest ?? null } });
   if (error) throw new Error(error.message);
 }
 
 async function socialRun(d: Deps, log: any) {
   // 1) Games that started in the last 15 minutes: one "picks locked" post per group.
-  const { data: fresh, error } = await d.db.from("pickem_picks").select("group_id,user_id,league,event_id,team_id,team_name,matchup,starts_at")
+  const { data: fresh, error } = await d.db.from("pickem_picks").select("group_id,user_id,contest,league,event_id,team_id,team_name,matchup,starts_at")
     .gt("starts_at", new Date(d.now - 15 * 60e3).toISOString()).lte("starts_at", new Date(d.now).toISOString()).limit(2000);
   if (error) { if (!/does not exist|schema cache/i.test(error.message)) log.errors.push("pickem posts: " + error.message); return; }
-  const byGroup = new Map<string, PickRow[]>();
-  for (const p of (fresh ?? []) as PickRow[]) byGroup.set(p.group_id, [...(byGroup.get(p.group_id) ?? []), p]);
-  const posting = await postingGroups(d, [...byGroup.keys()]);
-  for (const [gid, ps] of byGroup) {
+  const byGroup = new Map<string, PickRow[]>();   // "group|contest"
+  for (const p of (fresh ?? []) as PickRow[]) { const k = `${p.group_id}|${p.contest ?? ""}`; byGroup.set(k, [...(byGroup.get(k) ?? []), p]); }
+  const posting = await postingGroups(d, [...new Set(((fresh ?? []) as PickRow[]).map(p => p.group_id))]);
+  for (const [gk, ps] of byGroup) {
+    const [gid, contest] = gk.split("|");
     if (!posting.has(gid)) continue;
-    const keys = [...new Set(ps.map(p => `pk:lock:${gid}:${p.league}:${p.event_id}`))];
-    const seen = await seenGet(d, keys);
-    const todo = ps.filter(p => !seen.has(`pk:lock:${gid}:${p.league}:${p.event_id}`));
-    const counts = new Map<string, number>();
-    for (const p of todo) counts.set(`${p.league}:${p.event_id}`, (counts.get(`${p.league}:${p.event_id}`) ?? 0) + 1);
-    const ready = todo;   // even a game only one person picked gets a post
+    const keyOf = (p: PickRow) => `pk:lock:${gid}:${contest}:${p.league}:${p.event_id}`;
+    const seen = await seenGet(d, [...new Set(ps.map(keyOf))]);
+    const ready = ps.filter(p => !seen.has(keyOf(p)));   // even a game only one person picked gets a post
     if (!ready.length) continue;
-    const post = lockPost(ready, await memberNames(d, gid));
+    const post = forContest(lockPost(ready, await memberNames(d, gid)), contest);
     if (post) { await postToGroup(d, gid, post); log.pkPosts = (log.pkPosts ?? 0) + 1; }
-    await seenSet(d, [...new Set(ready.map(p => `pk:lock:${gid}:${p.league}:${p.event_id}`))].map(key => ({ key, value: "1" })));
+    await seenSet(d, [...new Set(ready.map(keyOf))].map(key => ({ key, value: "1" })));
   }
 
   // 2) Tuesday from 9 AM (Chicago): last week's winner, once every pick is graded (or by Wednesday night regardless).
@@ -896,12 +905,11 @@ async function socialRun(d: Deps, log: any) {
   const hrs = (d.now - cur.at) / 3600e3;
   if (hrs < 9 || hrs > 48) return;
   const { data: groups } = await d.db.from("groups").select("id,pickem");
-  for (const g of (groups ?? []) as any[]) {
-    const s = g.pickem ?? {};
-    if (s.posts === false || !((s.teams ?? []).length || (s.leagues ?? []).length)) continue;
-    const key = `pk:week:${g.id}:${prevAt.ymd}`;
+  for (const g of (groups ?? []) as any[]) for (const contest of contestsOf(g.pickem)) {
+    if ((g.pickem ?? {}).posts === false) break;
+    const key = `pk:week:${g.id}:${contest}:${prevAt.ymd}`;
     if ((await seenGet(d, [key])).has(key)) continue;
-    const { data: wk } = await d.db.from("pickem_picks").select("user_id,result").eq("group_id", g.id)
+    const { data: wk } = await d.db.from("pickem_picks").select("user_id,result").eq("group_id", g.id).eq("contest", contest)
       .gte("starts_at", new Date(prevAt.at).toISOString()).lt("starts_at", new Date(cur.at).toISOString());
     const rows = (wk ?? []) as any[];
     if (rows.some(r => r.result == null) && hrs < 36) continue;   // wait for the last finals to be graded
@@ -911,11 +919,11 @@ async function socialRun(d: Deps, log: any) {
       if (r.result === "win") x.wins++; else if (r.result === "loss") x.losses++;
       by.set(r.user_id, x);
     }
-    const { data: tb } = await d.db.from("pickem_tiebreaks").select("user_id,guess,actual").eq("group_id", g.id).eq("week_start", prevAt.ymd);
+    const { data: tb } = await d.db.from("pickem_tiebreaks").select("user_id,guess,actual").eq("group_id", g.id).eq("contest", contest).eq("week_start", prevAt.ymd);
     for (const t of (tb ?? []) as any[]) { const x = by.get(t.user_id); if (x) { x.guess = t.guess; x.actual = t.actual; } }
     // Season (since Aug 1) before and after this week, for the top-3 list.
     const y = new Date(cur.at - 213 * 86400e3).getUTCFullYear();   // season year = year 7 months ago
-    const { data: season } = await d.db.from("pickem_picks").select("user_id,result,starts_at").eq("group_id", g.id)
+    const { data: season } = await d.db.from("pickem_picks").select("user_id,result,starts_at").eq("group_id", g.id).eq("contest", contest)
       .gte("starts_at", `${y}-08-01T05:00:00Z`).lt("starts_at", new Date(cur.at).toISOString()).in("result", ["win", "loss"]);
     const sNow = new Map<string, { user_id: string; w: number; l: number }>(), sBefore = new Map<string, number>();
     for (const r of (season ?? []) as any[]) {
@@ -924,7 +932,7 @@ async function socialRun(d: Deps, log: any) {
       sNow.set(r.user_id, x);
       if (r.result === "win" && Date.parse(r.starts_at) < prevAt.at) sBefore.set(r.user_id, (sBefore.get(r.user_id) ?? 0) + 1);
     }
-    const post = weekPost([...by.values()], await memberNames(d, g.id), weekLabel(prevAt.ymd), sBefore, [...sNow.values()]);
+    const post = forContest(weekPost([...by.values()], await memberNames(d, g.id), weekLabel(prevAt.ymd), sBefore, [...sNow.values()]), contest);
     if (post) { await postToGroup(d, g.id, post); log.pkPosts = (log.pkPosts ?? 0) + 1; }
     await seenSet(d, [{ key, value: "1" }]);
   }
