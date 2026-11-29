@@ -1282,7 +1282,7 @@
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
       <h1 class="pk-title">🏆 Pick'em</h1>
       <div class="seg wide" role="group" aria-label="Pick'em">
-        ${[["picks", "Make picks"], ["results", "Results"], ["board", "Leaderboard"]].map(([k, l]) => `<button data-pv="${k}" aria-pressed="${pk.view === k}">${l}</button>`).join("")}
+        ${[["picks", "Make picks"], ["results", "Results"], ["board", "Leaderboard"]].map(([k, l]) => `<button data-pv="${k}" aria-pressed="${!pk.setup && pk.view === k}">${l}</button>`).join("")}
       </div>
       <div id="pk"><div class="empty">Loading…</div></div>`;
     document.getElementById("back").onclick = () => {
@@ -1290,7 +1290,12 @@
         backToFrom();
       } else openGroup(g.id);
     };
-    document.querySelectorAll("[data-pv]").forEach(b => b.onclick = () => { pk.view = b.dataset.pv; renderPickem(g); });
+    // A tab always shows that view, so it also closes "Choose which games count" (same as Cancel).
+    document.querySelectorAll("[data-pv]").forEach(b => b.onclick = () => {
+      const s = g.pickem || {};
+      if (pk.setup && !(s.teams || []).length && !(s.leagues || []).length) { toast("Pick which games count, then tap Save"); return; }
+      pk.view = b.dataset.pv; pk.setup = false; renderPickem(g);
+    });
     document.getElementById("refresh").onclick = () => { pk.at = 0; loadPickem(g); };
     paintPickem(g);
     if (!pk.at || Date.now() - pk.at > 60e3) loadPickem(g);
@@ -1410,7 +1415,7 @@
       box.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => makePick(g, b.dataset.pick, b.dataset.teamId));
       wireTiebreak(g, box);
     }
-    const su = document.getElementById("pkSetup"); if (su) su.onclick = () => { pk.setup = true; paintPickem(g); };
+    const su = document.getElementById("pkSetup"); if (su) su.onclick = () => { pk.setup = true; renderPickem(g); window.scrollTo(0, 0); };
   }
   // Weekly tiebreaker: total points in the week's last game (Tuesday–Monday). Used only if the week ends in a tie.
   function pkTiebreakGame(pk) {
@@ -1511,7 +1516,7 @@
       toast("Saved. Pick'em is ready for your group!");
       renderPickem(g);
     };
-    const c = box.querySelector("#pkCancel"); if (c) c.onclick = () => { pk.setup = false; paintPickem(g); };
+    const c = box.querySelector("#pkCancel"); if (c) c.onclick = () => { pk.setup = false; renderPickem(g); };
   }
 
 
