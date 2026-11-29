@@ -756,18 +756,19 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const first = (n: string) => (n || "Someone").trim().split(/\s+/)[0];
 export function joinNames(ns: string[]) { return ns.length <= 1 ? (ns[0] ?? "") : ns.length === 2 ? `${ns[0]} and ${ns[1]}` : `${ns.slice(0, -1).join(", ")} and ${ns.at(-1)}`; }
 
-// One post for games that just locked in a group. Only games at least 2 people picked.
+// One post for games that just locked in a group (any game at least one person picked).
 export function lockPost(picks: PickRow[], names: Map<string, string>): Post | null {
   const games = new Map<string, PickRow[]>();
   for (const p of picks) games.set(`${p.league}:${p.event_id}`, [...(games.get(`${p.league}:${p.event_id}`) ?? []), p]);
-  const info = [...games.values()].filter(ps => ps.length >= 2).sort((a, b) => b.length - a.length).map(ps => {
+  const info = [...games.values()].filter(ps => ps.length >= 1).sort((a, b) => b.length - a.length).map(ps => {
     const sides = new Map<string, PickRow[]>();
     for (const p of ps) sides.set(p.team_id, [...(sides.get(p.team_id) ?? []), p]);
     const ord = [...sides.values()].sort((a, b) => b.length - a.length);
     const lone = ord.length === 2 && ord[1].length === 1 && ord[0].length >= 2 ? ord[1][0] : null;
     const all = ps.length === 2 ? "both" : `all ${ps.length}`;
-    const split = ord.length === 1 ? `${all} took the ${ord[0][0].team_name}` : ord.map(x => `${x.length} took the ${x[0].team_name}`).join(", ");
-    return { matchup: ps[0].matchup, split, short: ord.length === 1 ? `${all} ${ord[0][0].team_name}` : ord.map(x => `${x.length} ${x[0].team_name}`).join(", "),
+    const solo = ps.length === 1 ? first(names.get(ps[0].user_id) ?? "") : "";
+    const split = solo ? `${solo} took the ${ps[0].team_name}` : ord.length === 1 ? `${all} took the ${ord[0][0].team_name}` : ord.map(x => `${x.length} took the ${x[0].team_name}`).join(", ");
+    return { matchup: ps[0].matchup, split, short: solo ? `${solo} took the ${ps[0].team_name}` : ord.length === 1 ? `${all} ${ord[0][0].team_name}` : ord.map(x => `${x.length} ${x[0].team_name}`).join(", "),
       lone: lone ? `only ${first(names.get(lone.user_id) ?? "")} took the ${lone.team_name}` : "" };
   });
   if (!info.length) return null;
@@ -807,7 +808,7 @@ async function upsetPosts(d: Deps, ev: { league: string; event_id: string }, com
 export type WeekRow = { user_id: string; wins: number; losses: number; guess?: number | null; actual?: number | null };
 export function weekPost(rows: WeekRow[], names: Map<string, string>, label: string, seasonBefore: Map<string, number>, seasonNow: { user_id: string; w: number; l: number }[]): Post | null {
   const played = rows.filter(r => r.wins + r.losses > 0);
-  if (played.length < 2) return null;
+  if (!played.length) return null;
   const best = Math.max(...played.map(r => r.wins));
   let top = played.filter(r => r.wins === best);
   const nm = (u: string) => first(names.get(u) ?? "");
@@ -823,11 +824,11 @@ export function weekPost(rows: WeekRow[], names: Map<string, string>, label: str
         (tb.length === 1 ? `${nm(tb[0].user_id)} wins the tiebreaker (guessed ${tb[0].guess}, actual ${tb[0].actual}).` : `The tiebreaker was a tie too, so they share it.`);
       top = tb;
     } else body = `${joinNames(top.map(r => nm(r.user_id)))} tied at ${rec(top[0])}, so they share it.`;
-  } else body = `${nm(top[0].user_id)} went ${rec(top[0])}, best in the group.`;
+  } else body = `${nm(top[0].user_id)} went ${rec(top[0])}${played.length > 1 ? ", best in the group" : ""}.`;
   // Season top 3 with places moved since before this week.
   const order = (m: { user_id: string; w: number }[]) => [...m].sort((a, b) => b.w - a.w || (nm(a.user_id) < nm(b.user_id) ? -1 : 1)).map(x => x.user_id);
   const nowOrder = order(seasonNow), beforeOrder = order(seasonNow.map(x => ({ user_id: x.user_id, w: seasonBefore.get(x.user_id) ?? 0 })));
-  const lines = seasonNow.filter(x => x.w + x.l > 0).length >= 2 ? nowOrder.slice(0, 3).map((u, i) => {
+  const lines = seasonNow.filter(x => x.w + x.l > 0).length >= 1 ? nowOrder.slice(0, 3).map((u, i) => {
     const x = seasonNow.find(s => s.user_id === u)!, was = beforeOrder.indexOf(u), mv = was < 0 ? "" : was > i ? ` ↑${was - i}` : was < i ? ` ↓${i - was}` : "";
     return `${i + 1}. ${nm(u)} · ${x.w}–${x.l}${mv}`;
   }) : undefined;
@@ -883,7 +884,7 @@ async function socialRun(d: Deps, log: any) {
     const todo = ps.filter(p => !seen.has(`pk:lock:${gid}:${p.league}:${p.event_id}`));
     const counts = new Map<string, number>();
     for (const p of todo) counts.set(`${p.league}:${p.event_id}`, (counts.get(`${p.league}:${p.event_id}`) ?? 0) + 1);
-    const ready = todo.filter(p => (counts.get(`${p.league}:${p.event_id}`) ?? 0) >= 2);
+    const ready = todo;   // even a game only one person picked gets a post
     if (!ready.length) continue;
     const post = lockPost(ready, await memberNames(d, gid));
     if (post) { await postToGroup(d, gid, post); log.pkPosts = (log.pkPosts ?? 0) + 1; }
