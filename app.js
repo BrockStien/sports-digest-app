@@ -962,7 +962,7 @@
       if (ticking) return; ticking = true;
       requestAnimationFrame(() => {
         ticking = false;
-        const y = Math.max(0, window.scrollY), h = (document.querySelector("#view header.top") || {}).offsetHeight || 80;
+        const y = Math.max(0, window.scrollY), h = (document.querySelector("#view .sticky-head, #view header.top") || {}).offsetHeight || 80;
         set("scrolled", y > 4);
         if (y < h) set("hdr-hide", false);
         else if (y > last + 6) set("hdr-hide", true);
@@ -1620,7 +1620,8 @@
     const hasFavs = s.favorite_teams.length > 0;
     if (!hasFavs) state.myTeamsOnly = false;
     document.getElementById("view").innerHTML = `
-      <header class="top">
+      <div class="sticky-head">
+      <header class="top static">
         <div><div class="kicker">${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1>${esc(longDate(s.timezone, state.day))}</h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh scores">${ICON.refresh}</button>
       </header>
@@ -1634,6 +1635,7 @@
         </div>
         <span id="pkBtn">${pkButtonHtml()}</span>
         <span class="small muted" id="updated"></span>
+      </div>
       </div>
       ${hasFavs ? "" : addFavsBox("Pick your favorite teams to see their games first, with tickets and alerts.")}
       <div id="games"><div class="empty">Loading games…</div></div>`;
@@ -1965,13 +1967,15 @@
     const sc = state.sched;
     if (!sc.inited) { sc.view = store.get("schedView") === "standings" ? "standings" : "schedule"; sc.inited = true; }
     document.getElementById("view").innerHTML = `
-      <header class="top">
+      <div class="sticky-head">
+      <header class="top static">
         <div><div class="kicker">My teams</div><h1>${sc.view === "standings" ? "Standings" : "Schedule"}</h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
       </header>
       <div class="seg wide" role="group" aria-label="Schedule or standings">
         <button data-sv="schedule" aria-pressed="${sc.view === "schedule"}">Upcoming games</button>
         <button data-sv="standings" aria-pressed="${sc.view === "standings"}">Standings</button>
+      </div>
       </div>
       <div id="sched"><div class="empty">Loading…</div></div>`;
     document.querySelectorAll("[data-sv]").forEach(b => b.onclick = () => { sc.view = b.dataset.sv; store.set("schedView", sc.view); renderSched(); });
