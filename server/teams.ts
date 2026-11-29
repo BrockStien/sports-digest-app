@@ -74,8 +74,10 @@ async function divisions(league: string): Promise<Map<string, { conf: string; te
 
 // Golfers who played this season's recent tournaments (and this week's field), F1 / NASCAR drivers in the
 // standings, and every fighter on this year's UFC cards (plus last year's early in the year).
-async function athletes(league: string) {
+// Also returns "featured": a few big names for one-tap quick picks in My Teams.
+async function athletes(league: string): Promise<{ list: any[]; featured: string[] }> {
   const people = new Map<string, any>();
+  let featured: string[] = [];
   const add = (a: any, id?: string) => {
     const name = a?.displayName || a?.fullName;
     if (name && !people.has(name)) people.set(name, { id: String(id || a.id || name), name, abbr: "", nick: "", short: a.shortName || "", location: "", logo: a?.flag?.href || "", conf: "" });
@@ -84,6 +86,7 @@ async function athletes(league: string) {
     const data = await espn(`https://site.api.espn.com/apis/v2/sports/${PATHS[league]}/standings`);
     const drivers = (data?.children ?? []).find((c: any) => !/constructor/i.test(c.name || "")) ?? data?.children?.[0];
     for (const e of drivers?.standings?.entries ?? []) add(e.athlete, e.athlete?.id);
+    featured = (drivers?.standings?.entries ?? []).slice(0, 8).map((e: any) => e.athlete?.displayName).filter(Boolean);   // standings order
   } else {
     const SB = `https://site.api.espn.com/apis/site/v2/sports/${PATHS[league]}/scoreboard`;
     const fromBoard = (data: any) => { for (const ev of data?.events ?? []) for (const c of ev?.competitions ?? []) for (const p of c?.competitors ?? []) add(p.athlete, p.id); };
@@ -91,7 +94,17 @@ async function athletes(league: string) {
     if (league === "ufc") {
       // One call per year returns every card with its full fight list.
       const years = [now.getUTCFullYear(), ...(now.getUTCMonth() < 4 ? [now.getUTCFullYear() - 1] : [])];
-      for (const y of years) fromBoard(await espn(`${SB}?dates=${y}`).catch(() => null));
+      const evs: any[] = [];
+      for (const y of years) { const b = await espn(`${SB}?dates=${y}`).catch(() => null); fromBoard(b); evs.push(...(b?.events ?? [])); }
+      // Quick picks: the main-event fighters of the last 3 cards and the next 2 (main event = both last names in the card's name).
+      const last = (n: string) => (n || "").split(" ").pop()!.toLowerCase();
+      const mains = evs.sort((a, b) => Date.parse(a.date) - Date.parse(b.date)).map(e => {
+        const title = String(e.name || e.shortName || "").toLowerCase();
+        const c = (e.competitions ?? []).find((c: any) => (c.competitors ?? []).length === 2 && c.competitors.every((p: any) => title.includes(last(p.athlete?.displayName))));
+        return { at: Date.parse(e.date), names: c ? c.competitors.map((p: any) => p.athlete?.displayName).filter(Boolean) : [] };
+      }).filter(m => m.names.length);
+      const past = mains.filter(m => m.at < now.getTime()).slice(-3).reverse(), next = mains.filter(m => m.at >= now.getTime()).slice(0, 2);
+      featured = [...new Set([...next, ...past].flatMap(m => m.names))].slice(0, 10);
     } else {
       // Golf: this week's field, then the fields of the last 20 finished tournaments (so the majors stay in through the fall).
       const cur = await espn(SB).catch(() => null);
@@ -99,14 +112,22 @@ async function athletes(league: string) {
       const done = ((cur?.leagues?.[0]?.calendar ?? []) as any[])
         .filter(c => c?.id && Date.parse(c.endDate) < now.getTime()).slice(-20);
       const ymd = (iso: string) => iso.slice(0, 10).replace(/-/g, "");
+      const top10 = new Map<string, number>();   // golfer -> top-10 finishes in these events
+      const tally = (b: any, id: string) => {
+        const ev = (b?.events ?? []).find((e: any) => String(e.id) === String(id)) ?? (b?.events ?? [])[0];
+        const cs = [...(ev?.competitions?.[0]?.competitors ?? [])].sort((x: any, y: any) => (x.order ?? x.sortOrder ?? 999) - (y.order ?? y.sortOrder ?? 999));
+        for (const c of cs.slice(0, 10)) { const n = c.athlete?.displayName; if (n) top10.set(n, (top10.get(n) ?? 0) + 1); }
+      };
       await Promise.all(done.map(async c => {
-        const byEvent = await espn(`${SB}?event=${c.id}`).catch(() => null);
-        if ((byEvent?.events ?? []).some((e: any) => String(e.id) === String(c.id))) return fromBoard(byEvent);
-        fromBoard(await espn(`${SB}?dates=${ymd(c.startDate)}`).catch(() => null));
+        let b = await espn(`${SB}?event=${c.id}`).catch(() => null);
+        if (!(b?.events ?? []).some((e: any) => String(e.id) === String(c.id))) b = await espn(`${SB}?dates=${ymd(c.startDate)}`).catch(() => null);
+        fromBoard(b); tally(b, c.id);
       }));
+      // Quick picks: the golfers with the most top-10 finishes in those tournaments.
+      featured = [...top10.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10).map(e => e[0]);
     }
   }
-  return [...people.values()];
+  return { list: [...people.values()], featured };
 }
 
 // ---- Team page: ?league=nfl&team=16 -> info, roster (with injuries), recent/upcoming games, news.
@@ -253,8 +274,9 @@ Deno.serve(async (req) => {
   if (hit && Date.now() - hit.at < 6 * 3600e3) return json(hit.body);
   try {
     if (["pga", "f1", "nascar", "ufc"].includes(league)) {
-      const teams = (await athletes(league)).sort((a, b) => a.name.localeCompare(b.name));
-      const body = JSON.stringify({ league, teams, conferences: [], people: true });
+      const { list, featured } = await athletes(league);
+      const teams = list.sort((a, b) => a.name.localeCompare(b.name));
+      const body = JSON.stringify({ league, teams, featured, conferences: [], people: true });
       if (teams.length) cache.set(league, { at: Date.now(), body });
       return json(body);
     }

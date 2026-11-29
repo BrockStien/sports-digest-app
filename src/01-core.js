@@ -104,7 +104,7 @@
   let showHeader = () => {};   // set up by the auto-hiding header below
   let refreshHead = () => {};
   function toast(msg) {
-    $toast.textContent = msg;
+    $toast.textContent = msg; $toast.classList.remove("has-undo");
     $toast.classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => $toast.classList.remove("show"), 3200);

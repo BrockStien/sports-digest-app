@@ -669,3 +669,22 @@ button, a, input, select, textarea, label, summary, [role="button"] { touch-acti
 .pp-log .w { color: var(--win, #1d7a3a); font-weight: 700; }
 .pp-log .l { color: var(--danger, #c0392b); font-weight: 700; }
 .pp-log tr { cursor: pointer; }
+
+/* My Teams: one search for every sport, quick picks, browse-all */
+#toast.has-undo { pointer-events: auto; display: flex; align-items: center; gap: 14px; }
+.toast-undo { appearance: none; border: 0; background: none; color: #9fc2ff; font: inherit; font-weight: 700; padding: 0; cursor: pointer; }
+.results .sport-ic { display: inline-flex; align-items: center; justify-content: center; font-size: 16px; background: var(--chip); border-radius: 50%; }
+.quick-picks { margin-top: 10px; }
+.quick-picks .qp-title { margin-bottom: 2px; }
+.quick-picks .qp-h { font-size: 12px; font-weight: 700; color: var(--muted); margin: 10px 0 6px; }
+.quick-picks .qp-h span { font-weight: 400; }
+.quick-picks .qp-row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.quick-picks .qp-row::-webkit-scrollbar { display: none; }
+.quick-picks .qp { flex: none; appearance: none; border: 1px solid var(--rule); background: var(--card); color: var(--ink); border-radius: 999px; padding: 6px 11px; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.quick-picks .qp:active { background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
+.browse-all { margin-top: 12px; border-top: 1px solid var(--rule); padding-top: 10px; }
+.browse-all > summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 14px; list-style: none; }
+.browse-all > summary::-webkit-details-marker { display: none; }
+.browse-all > summary::after { content: " ›"; color: var(--muted); }
+.browse-all[open] > summary::after { content: " ⌄"; }
+.browse-all .picker { margin-top: 10px; }
