@@ -105,6 +105,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
   };
   let toastTimer;
+  let showHeader = () => {};   // set up by the auto-hiding header below
   function toast(msg) {
     $toast.textContent = msg;
     $toast.classList.add("show");
@@ -624,6 +625,7 @@
   $app.addEventListener("click", e => { if (e.target.closest("[data-addfavs]")) { e.preventDefault(); goAddFavs(); } });
 
   function renderApp() {
+    showHeader();
     $app.className = "";
     const first = !state.sub;
     if (state.tab === "team" && !state.teamView) state.tab = "sched";
@@ -952,6 +954,25 @@
   state.teamPages = {};
   // Going back from a game or team page puts you where you were on the screen. The page behind may
   // still be loading, so keep trying for a couple of seconds until it's tall enough (stop if you scroll).
+  // Header: hide while scrolling down, show again on any scroll up (and near the top of the page).
+  (() => {
+    let last = window.scrollY, ticking = false;
+    const set = (cls, on) => document.body.classList.toggle(cls, on);
+    window.addEventListener("scroll", () => {
+      if (ticking) return; ticking = true;
+      requestAnimationFrame(() => {
+        ticking = false;
+        const y = Math.max(0, window.scrollY), h = (document.querySelector("#view header.top") || {}).offsetHeight || 80;
+        set("scrolled", y > 4);
+        if (y < h) set("hdr-hide", false);
+        else if (y > last + 6) set("hdr-hide", true);
+        else if (y < last - 6) set("hdr-hide", false);
+        if (Math.abs(y - last) > 6 || y < h) last = y;
+      });
+    }, { passive: true });
+    // Tapping in the header area while it's hidden can't hit anything; new pages start with it showing.
+    showHeader = () => { document.body.classList.remove("hdr-hide"); last = window.scrollY; };
+  })();
   function restoreScroll(y) {
     if (!y) { window.scrollTo(0, 0); return; }
     let tries = 0, stop = false;
@@ -960,7 +981,7 @@
     window.addEventListener("wheel", quit, { once: true, passive: true });
     const go = () => {
       if (stop) return;
-      window.scrollTo(0, y);
+      window.scrollTo(0, y); showHeader();   // coming back: header showing, so Back/refresh are right there
       if (Math.abs(window.scrollY - y) > 2 && ++tries < 25) setTimeout(go, 100);
       else { window.removeEventListener("touchstart", quit); window.removeEventListener("wheel", quit); }
     };
@@ -2530,7 +2551,7 @@
     const id = g.id, thread = state.chat.thread;
     const game = findGame(thread);
     view.innerHTML = `
-      <header class="top"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button>
+      <header class="top static"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button>
         <h1 style="font-size:22px">${thread === "general" ? "General" : esc(threadLabel(thread, state.chat.threadTitle))}</h1></div></header>
       ${game ? `<div class="card scoreline" id="scoreline">${scoreLine(game)}</div>` : ""}
       <div id="msgs" class="msgs" aria-live="polite"><div class="empty">Loading…</div></div>

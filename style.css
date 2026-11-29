@@ -531,8 +531,14 @@ tr.tap td.tm::after { content: " ›"; }
 .gp-slabel { color: var(--muted); font-size: 13px; }
 
 /* Game and team pages: Back and refresh stay at the top while scrolling */
-.top.sticky-top { position: sticky; top: 0; z-index: 20; background: var(--bg); align-items: center; margin: 0 -16px; padding-left: 16px; padding-right: 16px;
-  box-shadow: 0 1px 0 var(--rule); }
+.top.sticky-top { align-items: center; }
+/* Every page's header stays at the top, slides away while you scroll down and comes back as soon as you scroll up.
+   (A chat thread's header is "static": the live score bar sticks there instead.) */
+#view header.top:not(.static) { position: sticky; top: 0; z-index: 20; background: var(--bg); margin: 0 -16px; padding-left: 16px; padding-right: 16px;
+  transition: transform .22s ease, box-shadow .2s ease; }
+body.scrolled #view header.top:not(.static) { box-shadow: 0 1px 0 var(--rule); }
+body.hdr-hide #view header.top:not(.static) { transform: translateY(-100%); box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { #view header.top:not(.static) { transition: none; } }
 .top.sticky-top .back { padding: 6px 0; }
 .pk-preview { float: right; background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--accent); font-weight: 600; cursor: pointer; }
 .sched-date .game-more { font-size: 12px; }
