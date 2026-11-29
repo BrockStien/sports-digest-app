@@ -808,7 +808,8 @@ export function lockPost(picks: PickRow[], names: Map<string, string>): Post | n
     return { kind: "lock", title: "🔒 Picks locked", body: `${g.matchup} picks are locked: ${g.split}.${g.lone ? ` ${g.lone[0].toUpperCase()}${g.lone.slice(1)}!` : ""}`, action: "results" };
   }
   const lines = info.map(g => `${g.matchup}: ${g.short}${g.lone ? ` (${g.lone})` : ""}`);
-  return { kind: "lock", title: "🔒 Picks locked", body: `${info.length} games just locked.`, lines: lines.length > 5 ? [...lines.slice(0, 5), `+${lines.length - 5} more`] : lines, action: "results" };
+  // Every game is kept (the app shows 5 and a "+N more" that opens the rest in the chat).
+  return { kind: "lock", title: "🔒 Picks locked", body: `${info.length} games just locked.`, lines: lines.slice(0, 40), action: "results" };
 }
 
 // A team only one person picked won, and at least two others picked against it.

@@ -2701,9 +2701,10 @@
 
   // from = { tab, y } when a chat view was opened from another tab (Discuss or Pick'em on the Games tab):
   // its Back button then returns to that tab, at the same spot on the screen.
-  const fromLabel = f => ({ today: "Games", sched: "Schedule", news: "News", team: "Back", game: "Back" })[f.tab] || "Back";
+  const fromLabel = f => f.tab === "chat" ? (f.thread === "general" ? "General" : "Chat") : ({ today: "Games", sched: "Schedule", news: "News", team: "Back", game: "Back" })[f.tab] || "Back";
   function backToFrom() {
     const f = state.chatFrom; state.chatFrom = null;
+    if (f.tab === "chat" && f.groupId) { openGroup(f.groupId, f.thread || null, f.title || ""); restoreScroll(f.y); return; }
     state.chat.thread = null; state.chat.groupId = null;
     state.tab = f.tab; if (f.tab !== "team" && f.tab !== "game") store.set("tab", f.tab);
     renderApp(); restoreScroll(f.y);
@@ -2898,7 +2899,13 @@
           const a = m.app;
           return `<div class="msg app"><div class="app-post">
             <div class="by">${esc(a.title || "🏆 Pick'em")}</div><div>${esc(a.body || m.body)}</div>
-            ${(a.lines || []).length ? `<div class="app-lines">${a.lines.map(l => `<div>${esc(l)}</div>`).join("")}</div>` : ""}
+            ${(() => {   // long lists show 5 lines + "+N more", which opens the rest right here
+              const ls = (a.lines || []).filter(l => !/^\+\d+ more$/.test(l)), old = (a.lines || []).find(l => /^\+\d+ more$/.test(l));
+              if (!ls.length) return "";
+              const open = (state.chat.openPosts || new Set()).has(m.id), extra = ls.length - 5;
+              return `<div class="app-lines">${(open ? ls : ls.slice(0, 5)).map(l => `<div>${esc(l)}</div>`).join("")}
+                ${extra > 0 ? `<button type="button" class="btn link small app-more" data-more="${m.id}">${open ? "Show less" : `+${extra} more`}</button>` : old ? `<div class="muted">${esc(old)}</div>` : ""}</div>`;
+            })()}
             ${ACT[a.action] ? `<button type="button" class="btn link small app-act" data-app-act="${esc(a.action)}" data-contest="${esc(a.contest || "")}">${ACT[a.action]}</button>` : ""}
           </div><div class="when">${esc(chatTime(m.created_at))}</div></div>`;
         }
@@ -2909,11 +2916,18 @@
           <div class="bubble ${m.deleted ? "deleted" : ""}" ${canDelete ? `data-del="${m.id}" role="button" tabindex="0" title="Tap to delete"` : ""}>${m.deleted ? "Message deleted" : chatText(m.body)}</div>
           <div class="when">${esc(chatTime(m.created_at))}</div></div>`;
       }).join("") : `<div class="empty">No messages yet. Start the conversation!</div>`;
+      box.querySelectorAll("[data-more]").forEach(b => b.onclick = e => {
+        e.stopPropagation();
+        const s = state.chat.openPosts || (state.chat.openPosts = new Set()), k = +b.dataset.more;
+        s.has(k) ? s.delete(k) : s.add(k);
+        const y = window.scrollY; lastIds = ""; Promise.resolve(paint(false)).then(() => window.scrollTo(0, y));
+      });
       box.querySelectorAll("[data-app-act]").forEach(b => b.onclick = e => {
         e.stopPropagation();
         const v = b.dataset.appAct;
         state.pk = { groupId: id, view: v === "board" ? "board" : v === "results" ? "results" : "picks", setup: false, contest: b.dataset.contest || undefined };
-        openGroup(id, "pickem");
+        // Back from there returns to this chat, where you were.
+        openGroup(id, "pickem", "", { tab: "chat", groupId: id, thread: state.chat.thread, title: state.chat.threadTitle, y: window.scrollY });
       });
       box.querySelectorAll(".bubble[data-del]").forEach(b => b.onclick = async () => {
         if (!confirm("Delete this message?")) return;
