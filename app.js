@@ -1189,8 +1189,9 @@
     stopLive();
     const pk = state.pk && state.pk.groupId === g.id ? state.pk : (state.pk = { groupId: g.id, view: "picks", setup: false });
     document.getElementById("view").innerHTML = `
-      <header class="top"><div><button class="btn link back" id="back">‹ ${esc(g.name)}</button><h1>🏆 Pick'em</h1></div>
+      <header class="top sticky-top"><div><button class="btn link back" id="back">‹ ${esc(g.name)}</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
+      <h1 class="pk-title">🏆 Pick'em</h1>
       <div class="seg wide" role="group" aria-label="Pick'em">
         ${[["picks", "Make picks"], ["results", "Results"], ["board", "Leaderboard"]].map(([k, l]) => `<button data-pv="${k}" aria-pressed="${pk.view === k}">${l}</button>`).join("")}
       </div>
