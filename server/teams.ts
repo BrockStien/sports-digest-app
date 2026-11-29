@@ -219,7 +219,7 @@ async function nextSeason(league: string) {
 }
 
 const json = (body: string, status = 200) =>
-  new Response(body, { status, headers: { ...CORS, "Content-Type": "application/json", ...(status === 200 ? { "Cache-Control": "public, max-age=86400" } : {}) } });
+  new Response(body, { status, headers: { ...CORS, "Content-Type": "application/json", ...(status === 200 ? { "Cache-Control": "public, max-age=21600" } : {}) } });   // 6 hours
 
 // Team pages change during the day (injuries, scores): cache 10 minutes, not a day.
 const teamJson = (body: string) => new Response(body, { headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "public, max-age=600" } });

@@ -152,13 +152,13 @@
       state.teamLoads = state.teamLoads || {};
       if (state.teamLoads[k]) return state.teamLoads[k];        // already loading: wait for that one
       return (state.teamLoads[k] = (async () => {
-        const cacheKey = "teams4:" + k;
+        const cacheKey = "teams5:" + k;   // bump the number to make every phone fetch fresh lists
         const cached = store.get(cacheKey);
-        if (cached && cached.list && cached.list.length && Date.now() - cached.at < (isPeople(k) ? 864e5 : 7 * 864e5)) { state.teams[k] = cached.list; state.confs[k] = cached.confs || []; return; }
+        if (cached && cached.list && cached.list.length && Date.now() - cached.at < (isPeople(k) ? 6 * 36e5 : 7 * 864e5)) { state.teams[k] = cached.list; state.confs[k] = cached.confs || []; return; }
         let confs = [];
         let list = [];
         try {
-          const data = await getJSON(`${CFG.SUPABASE_URL.replace(/\/$/, "")}/functions/v1/teams?league=${encodeURIComponent(k)}`);
+          const data = await getJSON(`${CFG.SUPABASE_URL.replace(/\/$/, "")}/functions/v1/teams?league=${encodeURIComponent(k)}&v=5`);
           const tidy = c => String(c || "").replace(/^FCS · FCS /, "FCS ");
           list = (data.teams || []).map(t => ({ id: String(t.id || ""), name: t.name, abbr: t.abbr || "", nick: t.nick || "", short: t.short || "", league: k, logo: t.logo || "", conf: tidy(t.conf) }));
           confs = (data.conferences || []).map(tidy);
