@@ -569,3 +569,23 @@ body.hdr-hide #view header.top:not(.static), body.hdr-hide #view .sticky-head { 
   transition: top .22s ease; box-shadow: 0 1px 0 var(--rule); }
 body.hdr-hide .sched-card > .card-head, body.hdr-hide .league-sec[open] > summary.card-head { top: 0; padding-top: calc(12px + env(safe-area-inset-top)); }
 @media (prefers-reduced-motion: reduce) { .sched-card > .card-head, .league-sec > summary.card-head { transition: none; } }
+
+/* Games tab, partway down: compact header. Row 1 date + Pick'em + refresh, row 2 days + My teams/All games. */
+.l-short { display: none; }
+#view .sticky-head.compact { display: grid; grid-template-columns: 1fr auto auto; grid-template-areas: "title pk ref" "days filt filt";
+  align-items: center; column-gap: 8px; row-gap: 8px; padding-top: calc(10px + env(safe-area-inset-top)); padding-bottom: 10px; }
+#view .sticky-head.compact > header.top, #view .sticky-head.compact > .bar { display: contents; }
+#view .sticky-head.compact .kicker, #view .sticky-head.compact #updated { display: none; }
+#view .sticky-head.compact header > div { grid-area: title; min-width: 0; }
+#view .sticky-head.compact h1 { font-size: 20px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#view .sticky-head.compact #refresh { grid-area: ref; width: 34px; height: 34px; padding: 6px; }
+#view .sticky-head.compact #refresh svg { width: 18px; height: 18px; }
+#view .sticky-head.compact #pkBtn { grid-area: pk; }
+#view .sticky-head.compact > .seg.wide { grid-area: days; margin: 0; }
+#view .sticky-head.compact > .seg.wide button { padding: 7px 0; font-size: 13px; }
+#view .sticky-head.compact .l-long { display: none; }
+#view .sticky-head.compact .l-short { display: inline; }
+#view .sticky-head.compact .bar > .seg { grid-area: filt; }
+#view .sticky-head.compact .bar > .seg button { padding: 7px 9px; font-size: 13px; }
+@media (max-width: 350px) { #view .sticky-head.compact .bar > .seg button { padding: 7px 6px; font-size: 12px; } }
+@media (max-width: 350px) { #view .sticky-head.compact .pk-word { display: none; } }

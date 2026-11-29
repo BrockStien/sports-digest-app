@@ -106,6 +106,7 @@
   };
   let toastTimer;
   let showHeader = () => {};   // set up by the auto-hiding header below
+  let refreshHead = () => {};
   function toast(msg) {
     $toast.textContent = msg;
     $toast.classList.add("show");
@@ -958,18 +959,35 @@
   (() => {
     let last = window.scrollY, ticking = false;
     const set = (cls, on) => document.body.classList.toggle(cls, on);
-    window.addEventListener("scroll", () => {
-      if (ticking) return; ticking = true;
-      requestAnimationFrame(() => {
-        ticking = false;
-        const y = Math.max(0, window.scrollY), h = (document.querySelector("#view .sticky-head, #view header.top") || {}).offsetHeight || 80;
+    // Games tab: once you're past the big header, it comes back as a compact one (date, Pick'em and refresh
+    // on one row; days and filters on the next). The space it gave up is kept as margin so nothing jumps.
+    const compact = y => {
+      const sh = document.querySelector("#view .sticky-head.can-compact");
+      if (!sh) return null;
+      if (!sh.classList.contains("compact")) sh.dataset.full = sh.offsetHeight;
+      const full = +sh.dataset.full, want = y > full - 104;
+      if (want !== sh.classList.contains("compact")) {
+        sh.classList.toggle("compact", want);
+        sh.style.marginBottom = want ? Math.max(0, full - sh.offsetHeight) + "px" : "";
+      }
+      return full;
+    };
+    const tick = () => {
+        const y = Math.max(0, window.scrollY);
+        const full = compact(y);
+        const cur = (document.querySelector("#view .sticky-head, #view header.top") || {}).offsetHeight || 80;
+        const h = full || cur;
         set("scrolled", y > 4);
-        document.documentElement.style.setProperty("--head-h", h + "px");   // sticky team names sit just below it
+        document.documentElement.style.setProperty("--head-h", cur + "px");   // sticky team names sit just below it
         if (y < h) set("hdr-hide", false);
         else if (y > last + 6) set("hdr-hide", true);
         else if (y < last - 6) set("hdr-hide", false);
         if (Math.abs(y - last) > 6 || y < h) last = y;
-      });
+    };
+    refreshHead = tick;
+    window.addEventListener("scroll", () => {
+      if (ticking) return; ticking = true;
+      requestAnimationFrame(() => { ticking = false; tick(); });
     }, { passive: true });
     // Tapping in the header area while it's hidden can't hit anything; new pages start with it showing.
     showHeader = () => { document.body.classList.remove("hdr-hide"); last = window.scrollY; };
@@ -1591,7 +1609,7 @@
     if (!groups.length) return "";
     const due = groups.map(g => ({ g, n: (state.pkSum[g.id] || {}).toPick || 0 })).sort((a, b) => b.n - a.n);
     const total = due.reduce((t, x) => t + x.n, 0);
-    return `<button type="button" class="pk-btn ${total ? "due" : ""}" data-pk-open="${esc(due[0].g.id)}" aria-label="Pick'em${total ? `, ${total} to pick` : ""}">🏆 Pick'em${total ? ` <span class="pk-count">${total}</span>` : ""}</button>`;
+    return `<button type="button" class="pk-btn ${total ? "due" : ""}" data-pk-open="${esc(due[0].g.id)}" aria-label="Pick'em${total ? `, ${total} to pick` : ""}">🏆<span class="pk-word"> Pick'em</span>${total ? ` <span class="pk-count">${total}</span>` : ""}</button>`;
   }
   $app.addEventListener("click", e => {
     const b = e.target.closest("[data-pk-open]");
@@ -1633,13 +1651,13 @@
     const hasFavs = s.favorite_teams.length > 0;
     if (!hasFavs) state.myTeamsOnly = false;
     document.getElementById("view").innerHTML = `
-      <div class="sticky-head">
+      <div class="sticky-head can-compact">
       <header class="top static">
-        <div><div class="kicker">${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1>${esc(longDate(s.timezone, state.day))}</h1></div>
+        <div><div class="kicker">${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1><span class="l-long">${esc(longDate(s.timezone, state.day))}</span><span class="l-short" aria-hidden="true">${esc(longDate(s.timezone, state.day).replace(/^(\w{3})\w*/, "$1"))}</span></h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh scores">${ICON.refresh}</button>
       </header>
       <div class="seg wide" role="group" aria-label="Which day">
-        ${DAYS.map(([off, label]) => `<button data-day="${off}" aria-pressed="${state.day === off}">${label}</button>`).join("")}
+        ${DAYS.map(([off, label]) => `<button data-day="${off}" aria-pressed="${state.day === off}" aria-label="${label}"><span class="l-long">${label}</span><span class="l-short" aria-hidden="true">${{ Yesterday: "Yest.", Tomorrow: "Tmrw" }[label] || label}</span></button>`).join("")}
       </div>
       <div class="bar">
         <div class="seg" role="group" aria-label="Which games">
@@ -1665,6 +1683,7 @@
     });
     if (state.days[state.day]) paintToday();
     if (isStale(state.day)) loadDay(state.day);
+    refreshHead();   // re-rendered partway down the page: keep the compact header
   }
 
   function paintRefresh() {
