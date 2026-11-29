@@ -1260,7 +1260,8 @@
         const others = locked ? (all.get(k) || []).filter(p => p.user_id !== me()) : [];
         const when = gm.state === "in" ? `<span class="live">● ${esc(gm.detail)}</span>` : gm.state === "post" ? esc(gm.detail || "Final") : esc(gm.tbd ? "Time TBD" : timeIn(gm.start, s.timezone));
         return `<section class="card pk-game">
-          <div class="pk-meta small muted">${showDay ? `${esc(LEAGUE[gm.league].name)} · ${esc(day(gm.start))} · ` : ""}${when}${gm.tv ? " · " + esc(gm.tv) : ""}${locked ? " · 🔒" : ""}</div>
+          <div class="pk-meta small muted">${showDay ? `${esc(LEAGUE[gm.league].name)} · ${esc(day(gm.start))} · ` : ""}${when}${gm.tv ? " · " + esc(gm.tv) : ""}${locked ? " · 🔒" : ""}
+            <button type="button" class="pk-preview" data-open-game="${esc(gm.key)}">📊 ${gm.state === "pre" ? "Preview" : "Stats"}</button></div>
           <div class="pk-sides">${side(gm.away)}<span class="pk-at">@</span>${side(gm.home)}</div>
           ${others.length ? `<div class="small muted pk-others">${others.map(p => `${esc(nameOfM(p.user_id))}: ${esc(p.team_name)}`).join(" · ")}</div>` : ""}
           ${!locked && !my ? `<div class="small muted pk-others">Tap a name to pick · tap a logo for team stats</div>` : ""}
@@ -1356,6 +1357,8 @@
     state.tab = "game"; renderApp(); window.scrollTo(0, 0);
   }
   $app.addEventListener("click", e => {
+    const og = e.target.closest("[data-open-game]");
+    if (og) { e.preventDefault(); openGame(og.dataset.openGame); return; }
     const row = e.target.closest("[data-game]");
     if (!row || e.target.closest("button, a, summary, details, input, select, label, [data-team]")) return;
     openGame(row.dataset.game);
@@ -1436,8 +1439,8 @@
     const cats = [...new Set([...la, ...lh].map(c => c.displayName || c.name))].slice(0, 6);
     if (cats.length) {
       const pick = (list, cat) => { const c = list.find(x => (x.displayName || x.name) === cat); const l = c && (c.leaders || [])[0]; return l ? `<div class="gp-leader"><b>${esc(((l.athlete || {}).shortName) || ((l.athlete || {}).displayName) || "")}</b><span class="small muted">${esc(l.displayValue || "")}</span></div>` : `<div class="gp-leader muted">—</div>`; };
-      parts.push(sec("g-leaders", pre ? "Season leaders" : "Top performers", "", cats.map(cat => `<div class="gp-lrow"><div class="gp-lcat small muted">${esc(cat)}</div><div class="gp-lpair">${pick(la, cat)}${pick(lh, cat)}</div></div>`).join("")
-        + `<div class="gp-lrow gp-lhead small muted"><span>${esc(tshort(away))}</span><span>${esc(tshort(home))}</span></div>`));
+      parts.push(sec("g-leaders", pre ? "Season leaders" : "Top performers", "", `<div class="gp-lrow gp-lhead small muted"><span>${esc(tshort(away))}</span><span>${esc(tshort(home))}</span></div>`
+        + cats.map(cat => `<div class="gp-lrow"><div class="gp-lcat small muted">${esc(cat)}</div><div class="gp-lpair">${pick(la, cat)}${pick(lh, cat)}</div></div>`).join("")));
     }
     // Scoring plays (football/college: scoringPlays; hockey/baseball: plays marked scoring)
     let scoring = d.scoringPlays || [];
@@ -1922,9 +1925,9 @@
         const tk = ticketLink(g, true, { ...s, ticket_links: s.ticket_links === "none" ? "favorites" : s.ticket_links });
         const cal = calendarLink(g, true, s);   // "Off" in Settings → Email hides these too (calendar sync covers it)
         const time = g.state === "in" ? `<span class="live">● Live</span>` : g.tbd ? "Time TBD" : esc(timeIn(g.start, s.timezone));
-        return `<div class="row sched-row">
+        return `<div class="row sched-row tap-game" data-game="${esc(g.key)}">
           <div class="sched-main">
-            <div class="sched-date">${esc(day(g.start))}</div>
+            <div class="sched-date">${esc(day(g.start))} <span class="game-more">${g.state === "in" ? "Stats" : "Preview"} ›</span></div>
             <div class="sched-opp"><strong>${esc(opp(g))}</strong></div>
             <div class="small muted">${time}${g.tv ? " · " + esc(g.tv) : ""}${g.venue ? " · " + esc(g.venue) : ""}</div>
           </div>

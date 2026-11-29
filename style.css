@@ -534,3 +534,5 @@ tr.tap td.tm::after { content: " ›"; }
 .top.sticky-top { position: sticky; top: 0; z-index: 20; background: var(--bg); align-items: center; margin: 0 -16px; padding-left: 16px; padding-right: 16px;
   box-shadow: 0 1px 0 var(--rule); }
 .top.sticky-top .back { padding: 6px 0; }
+.pk-preview { float: right; background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--accent); font-weight: 600; cursor: pointer; }
+.sched-date .game-more { font-size: 12px; }
