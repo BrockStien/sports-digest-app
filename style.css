@@ -529,3 +529,8 @@ tr.tap td.tm::after { content: " ›"; }
 .gp-stats th { color: var(--muted); font-size: 12px; border-top: 0; }
 .gp-stats td:first-child, .gp-stats td:last-child { width: 25%; font-weight: 600; }
 .gp-slabel { color: var(--muted); font-size: 13px; }
+
+/* Game and team pages: Back and refresh stay at the top while scrolling */
+.top.sticky-top { position: sticky; top: 0; z-index: 20; background: var(--bg); align-items: center; margin: 0 -16px; padding-left: 16px; padding-right: 16px;
+  box-shadow: 0 1px 0 var(--rule); }
+.top.sticky-top .back { padding: 6px 0; }
