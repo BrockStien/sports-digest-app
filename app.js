@@ -1428,8 +1428,8 @@
     if (!gm) return "";
     const tbs = pk.tiebreaks || [], mine = tbs.find(t => t.user_id === me());
     const locked = +gm.start <= Date.now() || gm.state !== "pre";
-    const val = pk.tbDraft != null ? pk.tbDraft : mine && mine.event_id === gm.key.split(":")[1] ? mine.guess : null;
-    const shown = val != null ? val : TB_DEFAULT[gm.league];
+    const saved = mine && mine.event_id === gm.key.split(":")[1] ? mine.guess : null;
+    const shown = pk.tbDraft != null ? pk.tbDraft : saved != null ? saved : TB_DEFAULT[gm.league];
     const total = gm.state !== "pre" ? (+gm.away.score || 0) + (+gm.home.score || 0) : null;
     const nm = id => id === me() ? "You" : ((state.chat.members.find(m => m.user_id === id) || {}).display_name || "Former member").split(" ")[0];
     const others = locked ? tbs.filter(t => t.event_id === gm.key.split(":")[1]).sort((a, b) => a.guess - b.guess) : [];
@@ -1442,31 +1442,37 @@
             ${others.length ? `<div class="pk-tb-all">${others.map(t => `<span class="pk-chip">${esc(nm(t.user_id))}: ${t.guess}</span>`).join("")}</div>` : ""}`
           : `<div class="pk-stepper"><button type="button" class="icon-btn" data-tb-step="-1" aria-label="Lower">−</button>
               <input type="number" inputmode="numeric" min="0" max="400" id="tbVal" value="${shown}" aria-label="Your total points guess">
-              <button type="button" class="icon-btn" data-tb-step="1" aria-label="Higher">+</button>
-              <span class="small muted" id="tbState">${val != null ? "Saved ✓" : "Not set yet"}</span></div>`}
+              <button type="button" class="icon-btn" data-tb-step="1" aria-label="Higher">+</button></div>
+            <button type="button" class="btn primary block pk-tb-submit" id="tbSubmit" data-saved="${saved != null ? saved : ""}">Submit tiebreaker</button>
+            <div class="small muted center" id="tbState">${saved != null ? `Your guess: <b>${saved}</b> ✓` : "Not submitted yet"}</div>`}
       </div></section>`;
   }
   function wireTiebreak(g, box) {
     const card = box.querySelector("[data-tb]"), input = card && card.querySelector("#tbVal");
     if (!input) return;
-    const pk = state.pk, gm = pkTiebreakGame(pk);
+    const pk = state.pk, gm = pkTiebreakGame(pk), btn = card.querySelector("#tbSubmit"), st = card.querySelector("#tbState");
     if (!gm) return;
-    let timer = null;
-    const save = () => {
-      clearTimeout(timer);
-      const st = card.querySelector("#tbState"); st.textContent = "Saving…";
-      timer = setTimeout(async () => {
-        const v = Math.max(0, Math.min(400, Math.round(+input.value || 0)));
-        input.value = v;
-        const [lg, ev] = gm.key.split(":");
-        const { error } = await sb.rpc("set_tiebreak", { g: g.id, lg, ev, matchup: `${gm.away.name} @ ${gm.home.name}`, starts: new Date(gm.start).toISOString(), guess: v });
-        if (error) { st.textContent = ""; toast(error.message || "Couldn't save your guess"); return; }
-        pk.tiebreaks = [...(pk.tiebreaks || []).filter(t => t.user_id !== me()), { user_id: me(), event_id: ev, league: lg, guess: v }];
-        pk.tbDraft = null; st.textContent = "Saved ✓";
-      }, 600);
+    const clamp = v => Math.max(0, Math.min(400, Math.round(+v || 0)));
+    // The button only lights up when the number differs from what's saved (or nothing is saved yet).
+    const sync = () => {
+      const saved = btn.dataset.saved, v = String(clamp(input.value));
+      btn.disabled = input.value === "" || (saved !== "" && saved === v);
+      btn.textContent = saved !== "" && saved !== v ? "Update tiebreaker" : "Submit tiebreaker";
     };
-    card.querySelectorAll("[data-tb-step]").forEach(b => b.onclick = () => { input.value = Math.max(0, Math.min(400, (+input.value || 0) + +b.dataset.tbStep)); pk.tbDraft = +input.value; save(); });
-    input.onchange = () => { pk.tbDraft = +input.value; save(); };
+    card.querySelectorAll("[data-tb-step]").forEach(b => b.onclick = () => { input.value = clamp((+input.value || 0) + +b.dataset.tbStep); pk.tbDraft = +input.value; sync(); });
+    input.oninput = () => { pk.tbDraft = input.value === "" ? null : clamp(input.value); sync(); };
+    input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); btn.click(); } };
+    btn.onclick = async () => {
+      const v = clamp(input.value); input.value = v;
+      btn.disabled = true; btn.textContent = "Saving…";
+      const [lg, ev] = gm.key.split(":");
+      const { error } = await sb.rpc("set_tiebreak", { g: g.id, lg, ev, matchup: `${gm.away.name} @ ${gm.home.name}`, starts: new Date(gm.start).toISOString(), guess: v });
+      if (error) { toast(error.message || "Couldn't save your guess"); sync(); return; }
+      pk.tiebreaks = [...(pk.tiebreaks || []).filter(t => t.user_id !== me()), { user_id: me(), event_id: ev, league: lg, guess: v }];
+      pk.tbDraft = null; btn.dataset.saved = String(v);
+      st.innerHTML = `Your guess: <b>${v}</b> ✓`; toast("Tiebreaker saved"); input.blur(); sync();
+    };
+    sync();
   }
   async function makePick(g, key, teamId) {
     const pk = state.pk, gm = [...pk.games, ...Object.values(pk.weekly || {}).flatMap(w => w.games)].find(x => x.key === key);
