@@ -964,6 +964,7 @@
         ticking = false;
         const y = Math.max(0, window.scrollY), h = (document.querySelector("#view .sticky-head, #view header.top") || {}).offsetHeight || 80;
         set("scrolled", y > 4);
+        document.documentElement.style.setProperty("--head-h", h + "px");   // sticky team names sit just below it
         if (y < h) set("hdr-hide", false);
         else if (y > last + 6) set("hdr-hide", true);
         else if (y < last - 6) set("hdr-hide", false);
@@ -2010,8 +2011,8 @@
       const info = sc.teams[key];
       const head = `<div class="card-head"><button type="button" class="team-link" data-team="${esc(t.league)}:${esc(t.id)}">${t.logo ? `<img class="logo" src="${esc(t.logo)}" alt="" loading="lazy"> ` : ""}${esc(t.name)} <span class="chev">›</span></button>
         <span>${esc(LEAGUE[t.league].name)}</span></div>`;
-      if (!info) return `<section class="card">${head}<div class="row muted">Loading…</div></section>`;
-      if (info.failed) return `<section class="card">${head}<div class="row muted">Couldn't load this schedule. Tap ↻ to try again.</div></section>`;
+      if (!info) return `<section class="card sched-card">${head}<div class="row muted">Loading…</div></section>`;
+      if (info.failed) return `<section class="card sched-card">${head}<div class="row muted">Couldn't load this schedule. Tap ↻ to try again.</div></section>`;
       const upcoming = info.games.filter(g => g.state !== "post" && !g.postponed);
       const last = info.games.filter(g => g.state === "post").slice(-1)[0];
       const n = sc.full[key] ? upcoming.length : 5;
@@ -2042,7 +2043,7 @@
           </div>
         </div>`;
       }).join("");
-      return `<section class="card">${head}
+      return `<section class="card sched-card">${head}
         ${summary || lastLine ? `<div class="row sched-sum">${summary ? `<div class="small">${esc(summary)}</div>` : ""}${lastLine}</div>` : ""}
         ${rows || (info.opening ? (() => {
           const o = info.opening, f = o.first;
@@ -2067,17 +2068,17 @@
     box.innerHTML = leagues.map(k => {
       const data = sc.standings[k];
       const head = `<div class="card-head"><span>${esc(LEAGUE[k].name)}</span>${data && data.groups.length && s.favorite_teams.length ? `<button class="btn link small" data-sall="${k}">${showAll(k) ? "Just my teams" : "Whole league"}</button>` : ""}</div>`;
-      if (!data) return `<section class="card">${head}<div class="row muted">Loading…</div></section>`;
-      if (data.failed || !data.groups.length) return `<section class="card">${head}<div class="row muted">No standings right now (it may be the off-season).</div></section>`;
+      if (!data) return `<section class="card sched-card">${head}<div class="row muted">Loading…</div></section>`;
+      if (data.failed || !data.groups.length) return `<section class="card sched-card">${head}<div class="row muted">No standings right now (it may be the off-season).</div></section>`;
       const race = LEAGUE[k].kind === "race";
       let groups = data.groups;
       if (!showAll(k)) {
         const withMine = groups.filter(g => g.rows.some(r => isMine(k, r)));
         groups = withMine.length ? withMine : race ? groups : [];
       }
-      if (!groups.length) return `<section class="card">${head}<div class="row muted">None of your teams are in these standings. Tap <strong>Whole league</strong> to see them all.</div></section>`;
+      if (!groups.length) return `<section class="card sched-card">${head}<div class="row muted">None of your teams are in these standings. Tap <strong>Whole league</strong> to see them all.</div></section>`;
       const cols = STAND_COLS[k];
-      return `<section class="card">${head}${groups.map(g => {
+      return `<section class="card sched-card">${head}${groups.map(g => {
         let rows = g.rows;
         if (race && !showAll(k)) rows = rows.filter((r, i) => i < 10 || isMine(k, r));   // top 10 plus your drivers
         return `<div class="stand-group">${groups.length > 1 || !race ? `<div class="stand-name">${esc(g.name)}</div>` : ""}

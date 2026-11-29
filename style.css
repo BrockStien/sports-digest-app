@@ -561,3 +561,11 @@ body.hdr-hide #view header.top:not(.static), body.hdr-hide #view .sticky-head { 
 .pk-btn { border: 0; background: none; font: inherit; font-size: 15px; color: var(--muted); padding: 6px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
 .pk-btn.due { color: var(--accent); font-weight: 700; }
 .pk-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; margin-left: 2px; }
+
+/* Schedule / Standings: each team's (or league's) name stays pinned while you scroll through its card,
+   just under the header when it's showing, and hands off to the next card's name. */
+.card.sched-card { overflow: clip; }
+.sched-card > .card-head { position: sticky; top: var(--head-h, 0px); z-index: 5; background: var(--card);
+  transition: top .22s ease; box-shadow: 0 1px 0 var(--rule); }
+body.hdr-hide .sched-card > .card-head { top: 0; padding-top: calc(12px + env(safe-area-inset-top)); }
+@media (prefers-reduced-motion: reduce) { .sched-card > .card-head { transition: none; } }
