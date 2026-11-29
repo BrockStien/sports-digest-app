@@ -1496,17 +1496,8 @@
 
 
   // ------------------------------------------------------------ Pick'em shortcut on the Games tab
-  // One card per group that has Pick'em set up: how many open games you still need to pick; tap = straight in.
+  // A Pick'em button next to "All games" (blue with a count when there are picks to make); tap = straight in.
   state.pkSum = {};
-  function pkBannerHtml() {
-    const groups = (state.chat.groups || []).filter(g => g.pickem && ((g.pickem.teams || []).length || (g.pickem.leagues || []).length)).slice(0, 3);
-    return groups.map(g => {
-      const x = state.pkSum[g.id];
-      const sub = !x ? "Make your picks" : x.open === 0 ? "No open games right now" : x.toPick === 0 ? `All ${x.open} picked ✓` : `${x.toPick} game${x.toPick === 1 ? "" : "s"} still to pick`;
-      return `<button type="button" class="card pk-banner ${x && x.toPick ? "due" : ""}" data-pk-open="${esc(g.id)}">
-        <span class="pk-trophy">🏆</span><span class="sg-t"><b>Pick'em · ${esc(g.name)}</b><span class="small ${x && x.toPick ? "" : "muted"}">${esc(sub)}${x && x.week ? ` · ${esc(x.week)}` : ""}</span></span><span class="chev">›</span></button>`;
-    }).join("");
-  }
   async function refreshPkBanner() {
     try {
       if (state.chat.ok === false) return;
@@ -1531,8 +1522,16 @@
     } catch { /* the shortcut is optional */ }
   }
   function paintPkBanner() {
-    const el = document.getElementById("pkBanner");
-    if (el) el.innerHTML = pkBannerHtml();
+    const el = document.getElementById("pkBtn");
+    if (el) el.innerHTML = pkButtonHtml();
+  }
+  // Pick'em button next to "All games": blue (with a count) when there are picks to make.
+  function pkButtonHtml() {
+    const groups = (state.chat.groups || []).filter(g => g.pickem && ((g.pickem.teams || []).length || (g.pickem.leagues || []).length));
+    if (!groups.length) return "";
+    const due = groups.map(g => ({ g, n: (state.pkSum[g.id] || {}).toPick || 0 })).sort((a, b) => b.n - a.n);
+    const total = due.reduce((t, x) => t + x.n, 0);
+    return `<button type="button" class="pk-btn ${total ? "due" : ""}" data-pk-open="${esc(due[0].g.id)}" aria-label="Pick'em${total ? `, ${total} to pick` : ""}">🏆 Pick'em${total ? ` <span class="pk-count">${total}</span>` : ""}</button>`;
   }
   $app.addEventListener("click", e => {
     const b = e.target.closest("[data-pk-open]");
@@ -1586,10 +1585,10 @@
           <button data-f="mine" aria-pressed="${state.myTeamsOnly}" ${hasFavs ? "" : "disabled"}>My teams</button>
           <button data-f="all" aria-pressed="${!state.myTeamsOnly}">All games</button>
         </div>
+        <span id="pkBtn">${pkButtonHtml()}</span>
         <span class="small muted" id="updated"></span>
       </div>
       ${hasFavs ? "" : addFavsBox("Pick your favorite teams to see their games first, with tickets and alerts.")}
-      <div id="pkBanner">${pkBannerHtml()}</div>
       <div id="games"><div class="empty">Loading games…</div></div>`;
     document.getElementById("refresh").onclick = () => loadDay(state.day);
     refreshPkBanner();
