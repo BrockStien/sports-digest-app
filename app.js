@@ -1221,7 +1221,7 @@
   // The owner picks which games count (their teams and/or every game in some leagues). Members pick
   // a winner for each game until it starts; picks show to everyone at game time. The game watcher
   // grades them after the final; the leaderboard is this week (Mon–Sun) and the season.
-  const PK_LEAGUES = [["nfl", "Every NFL game, by week"], ["cfb", "College football: Top 25 games, by week"], ["nba", "Every NBA game"], ["nhl", "Every NHL game"], ["mlb", "Every MLB game"], ["cbb", "College basketball: games with a Top 25 team"]];
+  const PK_LEAGUES = [["nfl", "Every NFL game, by week"], ["cfb", "Top 25 games, by week"], ["nba", "Every NBA game, next 7 days"], ["nhl", "Every NHL game, next 7 days"], ["mlb", "Every MLB game, next 7 days"], ["cbb", "Games with a Top 25 team, next 7 days"]];
   // A Pick'em is one thing: one whole league, or "Our teams" (a few favorite teams, any sports).
   const PK_NAME = { nfl: "NFL", cfb: "College Football", nba: "NBA", nhl: "NHL", mlb: "MLB", cbb: "College Hoops" };
   const pkMode = set => (set && (set.leagues || [])[0]) || ((set && (set.teams || []).length) ? "teams" : "");
