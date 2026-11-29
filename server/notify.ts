@@ -730,6 +730,18 @@ async function pickemRun(d: Deps, log: any) {
       try { await upsetPosts(d, ev, comp, graded); } catch (err) { log.errors.push(`pickem upset ${ev.event_id}: ${err}`); }
     }
   }
+  // NFL / college football picks saved without their official week (older app versions): look it up on ESPN.
+  const { data: noWeek } = await d.db.from("pickem_picks").select("league,event_id").in("contest", ["nfl", "cfb"]).like("period", "____-__-__").limit(1000);
+  for (const ev of [...new Map(((noWeek ?? []) as any[]).map(r => [`${r.league}|${r.event_id}`, r])).values()].slice(0, 15)) {
+    const path = LEAGUES[ev.league]?.path;
+    if (!path) continue;
+    try {
+      const h = (await d.fetchJSON(`${ESPN}/${path}/summary?event=${ev.event_id}`))?.header ?? {};
+      const year = h.season?.year, type = h.season?.type, week = typeof h.week === "number" ? h.week : h.week?.number;
+      if (year && type && week) await d.db.from("pickem_picks").update({ period: `${year}-${type}-${week}` })
+        .in("contest", ["nfl", "cfb"]).eq("league", ev.league).eq("event_id", ev.event_id);
+    } catch (err) { log.errors.push(`pickem week lookup ${ev.event_id}: ${err}`); }
+  }
   // Tiebreaker totals for finished games.
   const { data: tbs } = await d.db.from("pickem_tiebreaks").select("league,event_id")
     .is("actual", null).lt("starts_at", new Date(d.now - 2 * 3600e3).toISOString()).limit(200);
@@ -751,6 +763,14 @@ async function pickemRun(d: Deps, log: any) {
 // The app posts to each group's General chat (unless the owner turned it off): picks locking,
 // a lone pick that won, and Tuesday's weekly winner. Written as plain text too, for previews and alerts.
 // A group can run several Pick'ems (one per league, plus "teams"); each gets its own posts.
+// NFL and college football picks count toward the league's official week: period "YEAR-SEASONTYPE-WEEK".
+export const OFFICIAL_WEEKS: Record<string, boolean> = { nfl: true, cfb: true };
+export const OFFICIAL_RE = /^\d{4}-[1-4]-\d{1,2}$/;
+const NFL_POST: Record<number, string> = { 1: "Wild Card weekend", 2: "Divisional round", 3: "Championship weekend", 4: "Pro Bowl week", 5: "Super Bowl week" };
+export function officialLabel(contest: string, type: number, week: number) {
+  if (type === 3) return contest === "nfl" ? NFL_POST[week] ?? `Playoffs Week ${week}` : "Bowl season";
+  return `${type === 1 ? "Preseason " : ""}Week ${week}`;
+}
 export const CONTEST_NAME: Record<string, string> = { nfl: "NFL", cfb: "College Football", nba: "NBA", wnba: "WNBA", nhl: "NHL", mlb: "MLB", cbb: "College Hoops", teams: "Our Teams" };
 const contestsOf = (pickem: any): string[] => [...((pickem ?? {}).leagues ?? []), ...(((pickem ?? {}).teams ?? []).length ? ["teams"] : [])];
 type PickRow = { group_id: string; user_id: string; contest?: string; league: string; event_id: string; team_id: string; team_name: string; matchup: string; starts_at: string; result?: string | null };
@@ -900,42 +920,67 @@ async function socialRun(d: Deps, log: any) {
     await seenSet(d, [...new Set(ready.map(keyOf))].map(key => ({ key, value: "1" })));
   }
 
-  // 2) Tuesday from 9 AM (Chicago): last week's winner, once every pick is graded (or by Wednesday night regardless).
+  // 2) Weekly winners.
+  //    NFL / college football: when an official week is over (every game final), "NFL · Week 13 winner".
+  //    Everything else: Tuesday from 9 AM (Chicago), for the Tuesday–Monday week before.
+  const { data: groups } = await d.db.from("groups").select("id,pickem");
+  const live = ((groups ?? []) as any[]).filter(g => (g.pickem ?? {}).posts !== false);
+  if (new Date(d.now).getUTCMinutes() % 10 === 7) {
+    for (const g of live) for (const contest of contestsOf(g.pickem).filter(c => OFFICIAL_WEEKS[c])) {
+      const { data: recent } = await d.db.from("pickem_picks").select("period,starts_at,result").eq("group_id", g.id).eq("contest", contest)
+        .gt("starts_at", new Date(d.now - 4 * 86400e3).toISOString()).lt("starts_at", new Date(d.now).toISOString());
+      for (const period of new Set(((recent ?? []) as any[]).map(r => r.period).filter((p: string) => OFFICIAL_RE.test(p ?? "")))) {
+        const key = `pk:week:${g.id}:${contest}:${period}`;
+        if ((await seenGet(d, [key])).has(key)) continue;
+        const [year, type, week] = period.split("-").map(Number);
+        let board: any;
+        try { board = await d.fetchJSON(`${ESPN}/${LEAGUES[contest].path}/scoreboard?${new URLSearchParams({ ...(LEAGUES[contest].params ?? {}), dates: String(year), seasontype: String(type), week: String(week) })}`); }
+        catch (err) { log.errors.push(`pickem week ${contest} ${period}: ${err}`); continue; }
+        const evs = (board?.events ?? []) as any[];
+        const over = evs.length > 0 && evs.every(e => { const st = e.competitions?.[0]?.status?.type ?? e.status?.type ?? {}; return st.state === "post" || /POSTPONED|CANCELED/.test(st.name ?? ""); });
+        if (!over) continue;
+        const first = Math.min(...evs.map(e => Date.parse(e.date)).filter(Number.isFinite));
+        if (await weeklyWinner(d, g.id, contest, period, officialLabel(contest, type, week), first, log)) await seenSet(d, [{ key, value: "1" }]);
+      }
+    }
+  }
   const cur = weekStart(d.now), prevAt = weekStart(cur.at - 3600e3);
   const hrs = (d.now - cur.at) / 3600e3;
   if (hrs < 9 || hrs > 48) return;
-  const { data: groups } = await d.db.from("groups").select("id,pickem");
-  for (const g of (groups ?? []) as any[]) for (const contest of contestsOf(g.pickem)) {
-    if ((g.pickem ?? {}).posts === false) break;
+  for (const g of live) for (const contest of contestsOf(g.pickem).filter(c => !OFFICIAL_WEEKS[c])) {
     const key = `pk:week:${g.id}:${contest}:${prevAt.ymd}`;
     if ((await seenGet(d, [key])).has(key)) continue;
-    const { data: wk } = await d.db.from("pickem_picks").select("user_id,result").eq("group_id", g.id).eq("contest", contest)
-      .gte("starts_at", new Date(prevAt.at).toISOString()).lt("starts_at", new Date(cur.at).toISOString());
-    const rows = (wk ?? []) as any[];
-    if (rows.some(r => r.result == null) && hrs < 36) continue;   // wait for the last finals to be graded
-    const by = new Map<string, WeekRow>();
-    for (const r of rows) {
-      const x = by.get(r.user_id) ?? { user_id: r.user_id, wins: 0, losses: 0 };
-      if (r.result === "win") x.wins++; else if (r.result === "loss") x.losses++;
-      by.set(r.user_id, x);
-    }
-    const { data: tb } = await d.db.from("pickem_tiebreaks").select("user_id,guess,actual").eq("group_id", g.id).eq("contest", contest).eq("week_start", prevAt.ymd);
-    for (const t of (tb ?? []) as any[]) { const x = by.get(t.user_id); if (x) { x.guess = t.guess; x.actual = t.actual; } }
-    // Season (since Aug 1) before and after this week, for the top-3 list.
-    const y = new Date(cur.at - 213 * 86400e3).getUTCFullYear();   // season year = year 7 months ago
-    const { data: season } = await d.db.from("pickem_picks").select("user_id,result,starts_at").eq("group_id", g.id).eq("contest", contest)
-      .gte("starts_at", `${y}-08-01T05:00:00Z`).lt("starts_at", new Date(cur.at).toISOString()).in("result", ["win", "loss"]);
-    const sNow = new Map<string, { user_id: string; w: number; l: number }>(), sBefore = new Map<string, number>();
-    for (const r of (season ?? []) as any[]) {
-      const x = sNow.get(r.user_id) ?? { user_id: r.user_id, w: 0, l: 0 };
-      r.result === "win" ? x.w++ : x.l++;
-      sNow.set(r.user_id, x);
-      if (r.result === "win" && Date.parse(r.starts_at) < prevAt.at) sBefore.set(r.user_id, (sBefore.get(r.user_id) ?? 0) + 1);
-    }
-    const post = forContest(weekPost([...by.values()], await memberNames(d, g.id), weekLabel(prevAt.ymd), sBefore, [...sNow.values()]), contest);
-    if (post) { await postToGroup(d, g.id, post); log.pkPosts = (log.pkPosts ?? 0) + 1; }
-    await seenSet(d, [{ key, value: "1" }]);
+    if (await weeklyWinner(d, g.id, contest, prevAt.ymd, weekLabel(prevAt.ymd), prevAt.at, log, hrs >= 36)) await seenSet(d, [{ key, value: "1" }]);
   }
+}
+
+// Post one Pick'em's winner for one week (period). Returns false to try again later (finals not graded yet).
+async function weeklyWinner(d: Deps, gid: string, contest: string, period: string, label: string, weekStartAt: number, log: any, force = false): Promise<boolean> {
+  const { data: wk } = await d.db.from("pickem_picks").select("user_id,result").eq("group_id", gid).eq("contest", contest).eq("period", period);
+  const rows = (wk ?? []) as any[];
+  if (rows.some(r => r.result == null) && !force) return false;   // wait for the last finals to be graded
+  const by = new Map<string, WeekRow>();
+  for (const r of rows) {
+    const x = by.get(r.user_id) ?? { user_id: r.user_id, wins: 0, losses: 0 };
+    if (r.result === "win") x.wins++; else if (r.result === "loss") x.losses++;
+    by.set(r.user_id, x);
+  }
+  const { data: tb } = await d.db.from("pickem_tiebreaks").select("user_id,guess,actual").eq("group_id", gid).eq("contest", contest).eq("period", period);
+  for (const t of (tb ?? []) as any[]) { const x = by.get(t.user_id); if (x) { x.guess = t.guess; x.actual = t.actual; } }
+  // Season (since Aug 1) now and before this week, for the top-3 list.
+  const y = new Date(d.now - 213 * 86400e3).getUTCFullYear();
+  const { data: season } = await d.db.from("pickem_picks").select("user_id,result,starts_at,period").eq("group_id", gid).eq("contest", contest)
+    .gte("starts_at", `${y}-08-01T05:00:00Z`).in("result", ["win", "loss"]);
+  const sNow = new Map<string, { user_id: string; w: number; l: number }>(), sBefore = new Map<string, number>();
+  for (const r of (season ?? []) as any[]) {
+    const x = sNow.get(r.user_id) ?? { user_id: r.user_id, w: 0, l: 0 };
+    r.result === "win" ? x.w++ : x.l++;
+    sNow.set(r.user_id, x);
+    if (r.result === "win" && r.period !== period && Date.parse(r.starts_at) < weekStartAt) sBefore.set(r.user_id, (sBefore.get(r.user_id) ?? 0) + 1);
+  }
+  const post = forContest(weekPost([...by.values()], await memberNames(d, gid), label, sBefore, [...sNow.values()]), contest);
+  if (post) { await postToGroup(d, gid, post); log.pkPosts = (log.pkPosts ?? 0) + 1; }
+  return true;
 }
 
 // ============================================================ the run

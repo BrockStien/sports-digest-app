@@ -1249,6 +1249,20 @@
   const TB_DEFAULT = { nfl: 45, cfb: 52, nba: 225, wnba: 165, cbb: 140, nhl: 6, mlb: 9 };
   const PK_WEEKLY = { nfl: { max: { 1: 4, 2: 18, 3: 5 } }, cfb: { max: { 2: 16, 3: 1 } } };
   const SEASON_TYPE = { 1: "Preseason", 2: "", 3: "Playoffs" };
+  // Which week a pick counts toward. NFL and college football: the league's official week ("2026-2-13").
+  // Everything else: the Tuesday–Monday week, by its Tuesday ("2026-11-24").
+  const pkWeekly = pk => PK_WEEKLY[pk.contest] && (pk.weekly || {})[pk.contest];
+  const pkPeriod = pk => { const w = pkWeekly(pk); return w && w.week ? `${w.year}-${w.type}-${w.week}` : pkWeekStart().ymd; };
+  const pkPeriodOf = (pk, gm) => { const w = pkWeekly(pk); return w && w.games.some(x => x.key === gm.key) ? `${w.year}-${w.type}-${w.week}` : pkWeekStart(+gm.start).ymd; };
+  const NFL_POST = { 1: "Wild Card weekend", 2: "Divisional round", 3: "Championship weekend", 4: "Pro Bowl week", 5: "Super Bowl week" };
+  function pkPeriodLabel(pk) {
+    const w = pkWeekly(pk);
+    if (w && w.week) {
+      if (w.type === 3) return pk.contest === "nfl" ? NFL_POST[w.week] || `Playoffs · Week ${w.week}` : "Bowl season";
+      return `${w.type === 1 ? "Preseason " : ""}Week ${w.week}`;
+    }
+    return "Week of " + new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" }).format(new Date(pkWeekStart().ymd + "T12:00:00Z"));
+  }
   async function pkGames(settings, sel = {}) {
     const now = Date.now(), until = now + 7 * 864e5, out = new Map(), weekly = {};
     const keep = g => g.start && !g.postponed && g.home.id && g.away.id;
@@ -1261,7 +1275,7 @@
       const q = new URLSearchParams({ ...(LEAGUE[lg].params || {}), ...(pick ? { week: pick.week, seasontype: pick.type } : {}) });
       jobs.push(getJSON(`${ESPN}/${LEAGUE[lg].path}/scoreboard?${q}`).then(d => {
         const wk = (d.week || {}).number || (pick && pick.week) || 1, type = ((d.season || {}).type) || (pick && pick.type) || 2;
-        weekly[lg] = { week: wk, type, games: (d.events || []).map(e => parseGame(e, lg)).filter(keep).filter(g => ranked(lg, g)).sort((a, b) => a.start - b.start) };
+        weekly[lg] = { week: wk, type, year: (d.season || {}).year || new Date(now - 213 * 864e5).getUTCFullYear(), games: (d.events || []).map(e => parseGame(e, lg)).filter(keep).filter(g => ranked(lg, g)).sort((a, b) => a.start - b.start) };
       }).catch(() => { weekly[lg] = { week: pick ? pick.week : 0, type: pick ? pick.type : 2, games: [], failed: true }; }));
     }
     for (const t of settings.teams || []) {
@@ -1318,12 +1332,16 @@
     const pk = state.pk;
     const r = document.getElementById("refresh"); if (r) r.classList.add("spin");
     const c = pk.contest, settings = pkSettingsFor(g.pickem || {}, c);
-    const [games, picks, board, , tbs] = await Promise.all([
+    const [games, picks] = await Promise.all([
       c ? pkGames(settings, pk.weekSel || {}) : Promise.resolve({ weekly: {}, games: [] }),
       sb.from("pickem_picks").select("*").eq("group_id", g.id).eq("contest", c).gt("starts_at", new Date(Date.now() - 8 * 864e5).toISOString()).then(x => x.data || []),
-      sb.rpc("pickem_board", { g: g.id, contest: c }).then(x => x.data || []),
       loadMembers(g.id),
-      sb.from("pickem_tiebreaks").select("*").eq("group_id", g.id).eq("contest", c).eq("week_start", pkWeekStart().ymd).then(x => x.data || []),
+    ]);
+    // The leaderboard's "Week" and the tiebreaker follow the week on screen (official week for NFL / college football).
+    const period = pkPeriod({ contest: c, weekly: games.weekly });
+    const [board, tbs] = await Promise.all([
+      sb.rpc("pickem_board", { g: g.id, contest: c, period }).then(x => x.data || []),
+      sb.from("pickem_tiebreaks").select("*").eq("group_id", g.id).eq("contest", c).eq("period", period).then(x => x.data || []),
     ]);
     if (pk !== state.pk || pk.contest !== c) return;   // switched to another Pick'em while this loaded
     Object.assign(pk, { games: games.games, weekly: games.weekly, picks, board, tiebreaks: tbs, at: Date.now() });
@@ -1347,7 +1365,7 @@
       box.innerHTML = rows.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th><th>Week</th><th>Season</th><th>%</th></tr></thead><tbody>
         ${rows.map((x, i) => `<tr class="${x.user_id === me() ? "mine" : ""}"><td class="tm"><span class="rk">${i + 1}</span>${i === 0 && x.sw > 0 ? "👑 " : ""}${esc(x.name)}</td>
           <td>${x.ww}-${x.wl}</td><td><b>${x.sw}-${x.sl}</b>${x.sp ? `-${x.sp}` : ""}</td><td>${x.sw + x.sl ? Math.round(100 * x.sw / (x.sw + x.sl)) + "%" : "—"}</td></tr>`).join("")}
-        </tbody></table></section><p class="small muted center">Week = Tuesday to Monday (so Monday night counts). Season = since August 1. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`;
+        </tbody></table></section><p class="small muted center">${pkWeekly(pk) ? `Week = ${esc((LEAGUE[pk.contest] || {}).name || "")} ${esc(pkPeriodLabel(pk))}, the week shown in Make picks.` : "Week = Tuesday to Monday (so Monday night counts)."} Season = since August 1. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`;
     } else if (pk.view === "results") {
       const done = pk.picks.filter(p => p.starts_at <= new Date().toISOString());
       const byGame = new Map();
@@ -1434,6 +1452,8 @@
   }
   // Weekly tiebreaker: total points in the week's last game (Tuesday–Monday). Used only if the week ends in a tie.
   function pkTiebreakGame(pk) {
+    const wk = pkWeekly(pk);
+    if (wk) return [...wk.games].filter(gm => !gm.tbd).sort((a, b) => +b.start - +a.start || String(b.key).localeCompare(String(a.key)))[0] || null;
     const w = pkWeekStart(), end = w.at + 7 * 864e5;
     const all = [...pk.games, ...Object.values(pk.weekly || {}).flatMap(x => x.games)].filter(gm => TB_DEFAULT[gm.league] && +gm.start >= w.at && +gm.start < end && !gm.tbd);
     return all.sort((a, b) => +b.start - +a.start || String(b.key).localeCompare(String(a.key)))[0] || null;
@@ -1449,7 +1469,7 @@
     const nm = id => id === me() ? "You" : ((state.chat.members.find(m => m.user_id === id) || {}).display_name || "Former member").split(" ")[0];
     const others = locked ? tbs.filter(t => t.event_id === gm.key.split(":")[1]).sort((a, b) => a.guess - b.guess) : [];
     return `<section class="card pk-tb" data-tb="${esc(gm.key)}">
-      <div class="card-head">Tiebreaker<span>Week of ${esc(new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" }).format(new Date(pkWeekStart().ymd + "T12:00:00Z")))}</span></div>
+      <div class="card-head">Tiebreaker<span>${esc(pkPeriodLabel(pk))}</span></div>
       <div class="pk-tb-body">
         <div class="pk-tb-q">Total points in ${esc(gm.away.name)} @ ${esc(gm.home.name)}?</div>
         <div class="small muted">${esc(LEAGUE[gm.league].name)} · ${esc(new Intl.DateTimeFormat("en-US", { timeZone: state.sub.timezone, weekday: "short" }).format(gm.start))} ${esc(timeIn(gm.start, state.sub.timezone))}. Only used if the week ends in a tie; closest guess wins.</div>
@@ -1481,7 +1501,7 @@
       const v = clamp(input.value); input.value = v;
       btn.disabled = true; btn.textContent = "Saving…";
       const [lg, ev] = gm.key.split(":");
-      const { error } = await sb.rpc("set_tiebreak", { g: g.id, lg, ev, matchup: `${gm.away.name} @ ${gm.home.name}`, starts: new Date(gm.start).toISOString(), guess: v, contest: pk.contest });
+      const { error } = await sb.rpc("set_tiebreak", { g: g.id, lg, ev, matchup: `${gm.away.name} @ ${gm.home.name}`, starts: new Date(gm.start).toISOString(), guess: v, contest: pk.contest, period: pkPeriod(pk) });
       if (error) { toast(error.message || "Couldn't save your guess"); sync(); return; }
       pk.tiebreaks = [...(pk.tiebreaks || []).filter(t => t.user_id !== me()), { user_id: me(), event_id: ev, league: lg, guess: v }];
       pk.tbDraft = null; btn.dataset.saved = String(v);
@@ -1497,7 +1517,7 @@
     const cur = pk.picks.find(p => p.user_id === me() && `${p.league}:${p.event_id}` === key);
     const res = cur && cur.team_id === teamId
       ? await sb.rpc("clear_pick", { g: g.id, lg, ev, contest: pk.contest })
-      : await sb.rpc("make_pick", { g: g.id, lg, ev, team: teamId, team_name: t.name, matchup: `${gm.away.name} @ ${gm.home.name}`, starts: new Date(gm.start).toISOString(), contest: pk.contest });
+      : await sb.rpc("make_pick", { g: g.id, lg, ev, team: teamId, team_name: t.name, matchup: `${gm.away.name} @ ${gm.home.name}`, starts: new Date(gm.start).toISOString(), contest: pk.contest, period: pkPeriodOf(pk, gm) });
     if (res.error) { toast(res.error.message || "Couldn't save your pick"); return; }
     delete state.pkSum[g.id];
     pk.picks = pk.picks.filter(p => !(p.user_id === me() && `${p.league}:${p.event_id}` === key));
