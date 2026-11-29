@@ -157,7 +157,7 @@ async function teamPage(league: string, id: string) {
       const inj = (a.injuries ?? [])[0];
       const p = { id: String(a.id ?? ""), name: a.displayName ?? a.fullName ?? "?", pos: a.position?.abbreviation ?? "", jersey: a.jersey ?? "", age: a.age ?? null,
         status: inj?.status ?? "", headshot: a.headshot?.href ?? "" };
-      if (inj?.status) injuries.push({ name: p.name, pos: p.pos, status: inj.status, date: inj.date ?? "" });
+      if (inj?.status) injuries.push({ id: p.id, name: p.name, pos: p.pos, status: inj.status, date: inj.date ?? "" });
       return p;
     });
     if (players.length) groups.push({ name: g.name, players });
