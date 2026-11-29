@@ -639,6 +639,7 @@
     if (first) $app.className = "no-tabs";
     $app.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
       if (b.dataset.tab === "chat" && state.tab === "chat") state.chat.groupId = null;   // tap Chat again: back to the list
+      if (state.chatFrom && b.dataset.tab !== "chat") { state.chatFrom = null; state.chat.thread = null; state.chat.groupId = null; }
       if (b.dataset.tab === "teams") state.teamsView = "teams";
       state.tab = b.dataset.tab; store.set("tab", state.tab); renderApp();
       window.scrollTo(0, 0);
@@ -1207,7 +1208,7 @@
     stopLive();
     const pk = state.pk && state.pk.groupId === g.id ? state.pk : (state.pk = { groupId: g.id, view: "picks", setup: false });
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top"><div><button class="btn link back" id="back">‹ ${state.pkFrom === "today" ? "Games" : esc(g.name)}</button></div>
+      <header class="top sticky-top"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
       <h1 class="pk-title">🏆 Pick'em</h1>
       <div class="seg wide" role="group" aria-label="Pick'em">
@@ -1215,9 +1216,8 @@
       </div>
       <div id="pk"><div class="empty">Loading…</div></div>`;
     document.getElementById("back").onclick = () => {
-      if (state.pkFrom === "today") {   // came from the Pick'em button on the Games tab: go back there
-        state.pkFrom = null; state.chat.thread = null; state.chat.groupId = null;
-        state.tab = "today"; store.set("tab", "today"); renderApp(); window.scrollTo(0, 0);
+      if (state.chatFrom) {   // came from the Pick'em button on the Games tab: go back there
+        backToFrom();
       } else openGroup(g.id);
     };
     document.querySelectorAll("[data-pv]").forEach(b => b.onclick = () => { pk.view = b.dataset.pv; renderPickem(g); });
@@ -1561,7 +1561,7 @@
   }
   $app.addEventListener("click", e => {
     const b = e.target.closest("[data-pk-open]");
-    if (b) { e.preventDefault(); state.pk = null; state.pkFrom = "today"; openGroup(b.dataset.pkOpen, "pickem"); }
+    if (b) { e.preventDefault(); state.pk = null; openGroup(b.dataset.pkOpen, "pickem", "", { tab: state.tab, y: window.scrollY }); }
   });
 
   // ------------------------------------------- games: yesterday / today / tomorrow
@@ -2374,7 +2374,17 @@
     };
   }
 
-  function openGroup(id, thread = null, title = "") {
+  // from = { tab, y } when a chat view was opened from another tab (Discuss or Pick'em on the Games tab):
+  // its Back button then returns to that tab, at the same spot on the screen.
+  const fromLabel = f => ({ today: "Games", sched: "Schedule", news: "News", team: "Back", game: "Back" })[f.tab] || "Back";
+  function backToFrom() {
+    const f = state.chatFrom; state.chatFrom = null;
+    state.chat.thread = null; state.chat.groupId = null;
+    state.tab = f.tab; if (f.tab !== "team" && f.tab !== "game") store.set("tab", f.tab);
+    renderApp(); restoreScroll(f.y);
+  }
+  function openGroup(id, thread = null, title = "", from = null) {
+    state.chatFrom = from;
     if (thread) state.chat.showSettings = false;
     state.chat.groupId = id;
     state.chat.thread = thread;
@@ -2414,7 +2424,7 @@
       <div id="threads"><div class="empty">Loading…</div></div>
       <p class="hint">Start a game thread with 💬 Discuss on any game in the Games tab.</p>`;
     document.getElementById("back").onclick = () => { state.chat.groupId = null; renderChat(); };
-    document.getElementById("openPickem").onclick = () => { state.pkFrom = null; openGroup(id, "pickem"); };
+    document.getElementById("openPickem").onclick = () => openGroup(id, "pickem");
     document.getElementById("gset").onclick = () => { state.chat.showSettings = !state.chat.showSettings; paintSettings(g); };
     await loadMembers(id);
     paintSettings(g);
@@ -2520,7 +2530,7 @@
     const id = g.id, thread = state.chat.thread;
     const game = findGame(thread);
     view.innerHTML = `
-      <header class="top"><div><button class="btn link back" id="back">‹ ${esc(g.name)}</button>
+      <header class="top"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button>
         <h1 style="font-size:22px">${thread === "general" ? "General" : esc(threadLabel(thread, state.chat.threadTitle))}</h1></div></header>
       ${game ? `<div class="card scoreline" id="scoreline">${scoreLine(game)}</div>` : ""}
       <div id="msgs" class="msgs" aria-live="polite"><div class="empty">Loading…</div></div>
@@ -2531,7 +2541,7 @@
           <button class="btn primary" id="sendMsg" aria-label="Send">Send</button>
         </div>
       </form>`;
-    document.getElementById("back").onclick = () => { state.chat.thread = null; renderGroup(); };
+    document.getElementById("back").onclick = () => { if (state.chatFrom) return backToFrom(); state.chat.thread = null; renderGroup(); };
     let lastIds = "";
     const paint = async (scroll) => {
       const { data, error } = await sb.from("messages").select("id, user_id, body, deleted, created_at")
@@ -2618,7 +2628,8 @@
     if (!g) return;
     if (!state.chat.groups) await loadGroups();
     const groups = state.chat.groups || [];
-    if (groups.length === 1) return openGroup(groups[0].id, key, gameTitle(g));
+    const from = { tab: state.tab, y: window.scrollY };
+    if (groups.length === 1) return openGroup(groups[0].id, key, gameTitle(g), from);
     const pick = document.createElement("div");
     pick.className = "sheet";
     pick.innerHTML = `<div class="sheet-card" role="dialog" aria-label="Choose a group"><div class="label">Discuss ${esc(isEvent(g) ? g.card : g.away.name + " @ " + g.home.name)} in…</div>
@@ -2626,7 +2637,7 @@
       <button type="button" class="btn link block" id="cancelPick">Cancel</button></div>`;
     document.body.appendChild(pick);
     pick.onclick = e => { if (e.target === pick || e.target.id === "cancelPick") pick.remove(); };
-    pick.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { pick.remove(); openGroup(b.dataset.g, key, gameTitle(g)); });
+    pick.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { pick.remove(); openGroup(b.dataset.g, key, gameTitle(g), from); });
   }
 
   // Invite links: .../#join=CODE
