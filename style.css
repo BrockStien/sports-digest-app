@@ -496,3 +496,36 @@ tr.tap td.tm::after { content: " ›"; }
 .sg-body .howto { margin: 0 0 10px; }
 .alert-presets { margin: 12px 0 4px; }
 .custom-alerts > summary { cursor: pointer; color: var(--accent); font-size: 14px; margin: 6px 0 10px; }
+
+/* Game page */
+.tap-game { cursor: pointer; }
+.game-more { float: right; color: var(--accent); font-weight: 600; text-transform: none; letter-spacing: 0; }
+.gp-hero { background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; }
+.gp-status { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 6px; }
+.gp-status.live { color: var(--live); }
+.gp-team { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 0; background: none; border: 0; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.gp-team img { width: 34px; height: 34px; object-fit: contain; flex: none; }
+.gp-name { flex: 1; min-width: 0; font-size: 17px; font-weight: 600; }
+.gp-score { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; color: var(--muted); }
+.gp-team.won .gp-score { color: var(--ink); }
+.gp-meta { margin-top: 6px; }
+.gp-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.gp-lines td, .gp-lines th, .gp-box td, .gp-box th { text-align: center; white-space: nowrap; padding: 6px 8px; font-variant-numeric: tabular-nums; }
+.gp-lines td.tm, .gp-box td.tm, .gp-box th.tm { text-align: left; position: sticky; left: 0; background: var(--card); }
+.gp-box td.tm { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.gp-box tr.starter td.tm { font-weight: 600; }
+.gp-group { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 12px 14px 4px; }
+.gp-lrow { padding: 8px 14px; border-top: 1px solid var(--rule); }
+.gp-lcat { margin-bottom: 4px; }
+.gp-lpair, .gp-lhead { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.gp-lhead { font-weight: 700; }
+.gp-leader { display: flex; flex-direction: column; font-size: 14px; }
+.gp-play { display: flex; align-items: center; gap: 10px; }
+.gp-play img { width: 24px; height: 24px; object-fit: contain; flex: none; }
+.gp-ptext { flex: 1; min-width: 0; font-size: 14px; }
+.gp-pscore { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gp-stats { width: 100%; border-collapse: collapse; font-size: 14px; }
+.gp-stats th, .gp-stats td { padding: 7px 12px; border-top: 1px solid var(--rule); text-align: center; font-variant-numeric: tabular-nums; }
+.gp-stats th { color: var(--muted); font-size: 12px; border-top: 0; }
+.gp-stats td:first-child, .gp-stats td:last-child { width: 25%; font-weight: 600; }
+.gp-slabel { color: var(--muted); font-size: 13px; }

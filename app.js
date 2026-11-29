@@ -627,7 +627,8 @@
     $app.className = "";
     const first = !state.sub;
     if (state.tab === "team" && !state.teamView) state.tab = "sched";
-    if (!["today", "sched", "news", "chat", "teams", "admin", "team"].includes(state.tab) || (state.tab === "chat" && state.chat.ok === false) || (state.tab === "admin" && (!state.isAdmin || first))) state.tab = "today";
+    if (state.tab === "game" && !state.gameView) state.tab = "today";
+    if (!["today", "sched", "news", "chat", "teams", "admin", "team", "game"].includes(state.tab) || (state.tab === "chat" && state.chat.ok === false) || (state.tab === "admin" && (!state.isAdmin || first))) state.tab = "today";
     const tab = (key, icon, label) =>
       `<button data-tab="${key}" ${state.tab === key ? 'aria-current="page"' : ""}>${icon}${label}</button>`;
     $app.innerHTML = `
@@ -649,6 +650,7 @@
     else if (state.tab === "chat") renderChat();
     else if (state.tab === "admin") renderAdmin();
     else if (state.tab === "team") renderTeamPage();
+    else if (state.tab === "game") renderGamePage();
     else renderToday();
     paintChatBadge();
   }
@@ -984,7 +986,7 @@
     loadTeamPage(false);
   }
   // Team page sections fold open/closed with a tap. Defaults: games and injuries open; news, roster and positions closed.
-  const SEC_DEFAULT = { upcoming: true, recent: true, injuries: true, news: false, roster: false };
+  const SEC_DEFAULT = { upcoming: true, recent: true, injuries: true, news: false, roster: false, "g-players-away": false, "g-players-home": false };
   const secOpen = k => { const m = store.get("teamSecs") || {}; return k in m ? !!m[k] : k.startsWith("pos:") ? false : SEC_DEFAULT[k] !== false; };
   const sec = (k, title, count, body) => `<details class="card tp-sec" data-sec="${k}" ${secOpen(k) ? "open" : ""}>
       <summary class="card-head"><span>${esc(title)}</span><span class="small">${count || ""} <span class="chev">▾</span></span></summary>${body}</details>`;
@@ -993,7 +995,7 @@
     if (!box) return;
     const v = state.teamView, page = state.teamPages[`${v.league}:${v.id}`] || {};
     const r = document.getElementById("refresh"); if (r) r.classList.toggle("spin", !!page.loading);
-    if (!page.data) { box.innerHTML = `<div class="empty">${page.err ? "Couldn't load this team. Tap ↻ to try again." : "Loading team…"}</div>`; return; }
+    if (!page.data || !page.data.team) { box.innerHTML = `<div class="empty">${page.err || (page.data && !page.data.team) ? "Couldn't load this team. Tap ↻ to try again." : "Loading team…"}</div>`; return; }
     const d = page.data, t = d.team, s = state.sub;
     const fav = [t.name, t.short, t.abbr].some(n => n && favSet().has(n.toLowerCase()));
     const day = iso => new Intl.DateTimeFormat("en-US", { timeZone: s.timezone, weekday: "short", month: "short", day: "numeric" }).format(new Date(iso));
@@ -1340,6 +1342,151 @@
       renderPickem(g);
     };
     const c = box.querySelector("#pkCancel"); if (c) c.onclick = () => { pk.setup = false; paintPickem(g); };
+  }
+
+
+  // ------------------------------------------------------------ game page (tap a game)
+  // ESPN's game summary: score by period, top performers, scoring plays, team stats side by side,
+  // each team's player box score; before the game: season leaders and injuries. Live games refresh every 30s.
+  state.gamePages = {};
+  function openGame(key) {
+    const [league, id] = key.split(":");
+    if (!LEAGUE[league] || !id) return;
+    state.gameView = { league, id, from: state.tab === "game" ? (state.gameView || {}).from : state.tab };
+    state.tab = "game"; renderApp(); window.scrollTo(0, 0);
+  }
+  $app.addEventListener("click", e => {
+    const row = e.target.closest("[data-game]");
+    if (!row || e.target.closest("button, a, summary, details, input, select, label, [data-team]")) return;
+    openGame(row.dataset.game);
+  });
+  let gameTimer = null;
+  async function loadGamePage(force) {
+    const v = state.gameView, key = `${v.league}:${v.id}`, cur = state.gamePages[key];
+    if (cur && (cur.loading || (!force && Date.now() - cur.at < 25e3))) return;
+    state.gamePages[key] = { ...(cur || {}), loading: true };
+    const r = document.getElementById("refresh"); if (r) r.classList.add("spin");
+    try {
+      const data = await getJSON(`${ESPN}/${LEAGUE[v.league].path}/summary?event=${encodeURIComponent(v.id)}`);
+      state.gamePages[key] = { at: Date.now(), data };
+    } catch (err) { state.gamePages[key] = { ...(cur || {}), at: Date.now(), loading: false, err: String(err.message || err) }; }
+    if (state.tab === "game" && state.gameView && `${state.gameView.league}:${state.gameView.id}` === key) paintGamePage();
+  }
+  function renderGamePage() {
+    clearInterval(gameTimer);
+    document.getElementById("view").innerHTML = `
+      <header class="top"><div><button class="btn link back" type="button" id="gameBack">‹ Back</button></div>
+        <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
+      <div id="gamePage"><div class="empty">Loading game…</div></div>`;
+    document.getElementById("gameBack").onclick = () => { clearInterval(gameTimer); state.tab = state.gameView.from || "today"; renderApp(); window.scrollTo(0, 0); };
+    document.getElementById("refresh").onclick = () => loadGamePage(true);
+    paintGamePage();
+    loadGamePage(false);
+    gameTimer = setInterval(() => {
+      if (state.tab !== "game") { clearInterval(gameTimer); return; }
+      const p = state.gamePages[`${state.gameView.league}:${state.gameView.id}`];
+      const st = p && p.data && (((p.data.header || {}).competitions || [])[0] || {}).status;
+      if (st && st.type && st.type.state === "in" && document.visibilityState === "visible") loadGamePage(true);
+    }, 30e3);
+  }
+  function periodLabels(league, n) {
+    const reg = { nfl: 4, cfb: 4, nba: 4, wnba: 4, cbb: 2, nhl: 3, mlb: 9 }[league] || n;
+    return Array.from({ length: n }, (_, i) => i < reg ? String(i + 1) : league === "mlb" ? String(i + 1) : league === "nhl" && i === reg + 1 ? "SO" : (i - reg ? `${i - reg + 1}OT` : "OT"));
+  }
+  function paintGamePage() {
+    const box = document.getElementById("gamePage");
+    if (!box) return;
+    const v = state.gameView, page = state.gamePages[`${v.league}:${v.id}`] || {};
+    const r = document.getElementById("refresh"); if (r) r.classList.toggle("spin", !!page.loading);
+    if (!page.data) { box.innerHTML = `<div class="empty">${page.err ? "Couldn't load this game. Tap ↻ to try again." : "Loading game…"}</div>`; return; }
+    const d = page.data, comp = ((d.header || {}).competitions || [])[0] || {}, s = state.sub;
+    const st = (comp.status || {}).type || {}, pre = st.state === "pre", live = st.state === "in";
+    const cs = comp.competitors || [];
+    const home = cs.find(c => c.homeAway === "home") || cs[0] || {}, away = cs.find(c => c.homeAway === "away") || cs[1] || {};
+    const tid = c => String((c.team || {}).id || c.id || "");
+    const tname = c => (c.team || {}).displayName || (c.team || {}).name || "?";
+    const tshort = c => (c.team || {}).abbreviation || (c.team || {}).shortDisplayName || tname(c);
+    const logo = c => { const t = c.team || {}; return (t.logos && t.logos[0] && t.logos[0].href) || t.logo || ""; };
+    const side = (c, won) => `<button type="button" class="gp-team ${won ? "won" : ""}" data-team="${esc(v.league)}:${esc(tid(c))}">
+        ${logo(c) ? `<img src="${esc(logo(c))}" alt="">` : ""}<span class="gp-name">${c.curatedRank && c.curatedRank.current <= 25 ? `<span class="small muted">#${c.curatedRank.current}</span> ` : ""}${esc(tname(c))}</span>
+        ${(c.record || [])[0] ? `<span class="small muted">${esc(c.record[0].summary || c.record[0].displayValue || "")}</span>` : ""}
+        ${pre ? "" : `<span class="gp-score">${esc(c.score ?? "")}</span>`}</button>`;
+    const done = st.state === "post";
+    const gi = d.gameInfo || {}, venue = gi.venue || {};
+    const tv = [...new Set((comp.broadcasts || []).map(b => (b.media || {}).shortName || (b.names || [])[0]).filter(Boolean))].join(", ");
+    const when = pre ? new Intl.DateTimeFormat("en-US", { timeZone: s.timezone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(comp.date)) : "";
+    const parts = [];
+    parts.push(`<section class="gp-hero">
+      <div class="gp-status ${live ? "live" : ""}">${live ? "● " : ""}${esc(pre ? when : st.shortDetail || st.detail || "")}</div>
+      ${side(away, done && away.winner)}${side(home, done && home.winner)}
+      <div class="small muted gp-meta">${[venue.fullName, (venue.address || {}).city, tv, gi.attendance ? `Attendance ${(+gi.attendance).toLocaleString()}` : ""].filter(Boolean).map(esc).join(" · ")}</div>
+    </section>`);
+    // Score by period
+    const lsA = away.linescores || [], lsH = home.linescores || [];
+    if (!pre && (lsA.length || lsH.length)) {
+      const n = Math.max(lsA.length, lsH.length), labels = periodLabels(v.league, n);
+      const cell = (ls, i) => esc(((ls[i] || {}).displayValue ?? (ls[i] || {}).value ?? ""));
+      parts.push(sec("g-lines", v.league === "mlb" ? "Line score" : "Score by period", "", `<div class="gp-scroll"><table class="stand gp-lines"><thead><tr><th class="tm"></th>${labels.map(l => `<th>${l}</th>`).join("")}<th>T</th></tr></thead><tbody>
+        ${[away, home].map(c => `<tr><td class="tm">${esc(tshort(c))}</td>${labels.map((_, i) => `<td>${cell(c.linescores || [], i)}</td>`).join("")}<td><b>${esc(c.score ?? "")}</b></td></tr>`).join("")}
+      </tbody></table></div>`));
+    }
+    // Leaders (game leaders, or season leaders before the game)
+    const leadersBy = id => ((d.leaders || []).find(l => String((l.team || {}).id) === id) || {}).leaders || [];
+    const la = leadersBy(tid(away)), lh = leadersBy(tid(home));
+    const cats = [...new Set([...la, ...lh].map(c => c.displayName || c.name))].slice(0, 6);
+    if (cats.length) {
+      const pick = (list, cat) => { const c = list.find(x => (x.displayName || x.name) === cat); const l = c && (c.leaders || [])[0]; return l ? `<div class="gp-leader"><b>${esc(((l.athlete || {}).shortName) || ((l.athlete || {}).displayName) || "")}</b><span class="small muted">${esc(l.displayValue || "")}</span></div>` : `<div class="gp-leader muted">—</div>`; };
+      parts.push(sec("g-leaders", pre ? "Season leaders" : "Top performers", "", cats.map(cat => `<div class="gp-lrow"><div class="gp-lcat small muted">${esc(cat)}</div><div class="gp-lpair">${pick(la, cat)}${pick(lh, cat)}</div></div>`).join("")
+        + `<div class="gp-lrow gp-lhead small muted"><span>${esc(tshort(away))}</span><span>${esc(tshort(home))}</span></div>`));
+    }
+    // Scoring plays (football/college: scoringPlays; hockey/baseball: plays marked scoring)
+    let scoring = d.scoringPlays || [];
+    if (!scoring.length && (v.league === "nhl" || v.league === "mlb")) scoring = (d.plays || []).filter(p => p.scoringPlay);
+    if (scoring.length) {
+      const pl = n => periodLabels(v.league, Math.max(n, 1))[n - 1] || n;
+      parts.push(sec("g-scoring", "Scoring", scoring.length, scoring.map(p => {
+        const t = String((p.team || {}).id || "") === tid(home) ? home : away;
+        return `<div class="row gp-play">${logo(t) ? `<img src="${esc(logo(t))}" alt="">` : `<b>${esc(tshort(t))}</b>`}
+          <div class="gp-ptext"><div>${esc(p.text || (p.type || {}).text || "")}</div><div class="small muted">${v.league === "mlb" ? esc((p.period || {}).displayValue || "") : `${esc(String(pl((p.period || {}).number || 0)))}${v.league === "mlb" ? "" : " · " + esc((p.clock || {}).displayValue || "")}`}</div></div>
+          <span class="gp-pscore">${esc(String(p.awayScore ?? ""))}–${esc(String(p.homeScore ?? ""))}</span></div>`;
+      }).join("")));
+    }
+    // Team stats side by side
+    const bt = ((d.boxscore || {}).teams || []);
+    const statsOf = c => (bt.find(t => String((t.team || {}).id) === tid(c)) || {}).statistics || [];
+    const sa = statsOf(away), sh = statsOf(home);
+    if (sa.length || sh.length) {
+      const seen = new Set(), rows = [];
+      for (const st1 of sa) {
+        const label = st1.label || st1.name; if (!label || seen.has(label)) continue; seen.add(label);
+        const st2 = sh.find(x => (x.label || x.name) === label) || {};
+        rows.push(`<tr><td>${esc(st1.displayValue ?? "")}</td><td class="gp-slabel">${esc(label)}</td><td>${esc(st2.displayValue ?? "")}</td></tr>`);
+      }
+      parts.push(sec("g-team", pre ? "Season team stats" : "Team stats", "", `<table class="gp-stats"><thead><tr><th>${esc(tshort(away))}</th><th></th><th>${esc(tshort(home))}</th></tr></thead><tbody>${rows.join("")}</tbody></table>`));
+    }
+    // Player box scores
+    const bp = ((d.boxscore || {}).players || []);
+    for (const [c, k] of [[away, "g-players-away"], [home, "g-players-home"]]) {
+      const groups = ((bp.find(t => String((t.team || {}).id) === tid(c)) || {}).statistics || []).filter(g => (g.athletes || []).length);
+      if (!groups.length) continue;
+      const nice = n => ({ passing: "Passing", rushing: "Rushing", receiving: "Receiving", fumbles: "Fumbles", defensive: "Defense", interceptions: "Interceptions", kickReturns: "Kick returns", puntReturns: "Punt returns", kicking: "Kicking", punting: "Punting", forwards: "Forwards", defenses: "Defense", goalies: "Goalies", skaters: "Skaters", batting: "Batting", pitching: "Pitching" })[n] || (n ? n[0].toUpperCase() + n.slice(1) : "Players");
+      parts.push(sec(k, `${tname(c)} players`, groups.reduce((n, g) => n + g.athletes.length, 0), groups.map(g => `<div class="gp-group">${esc(nice(g.name || g.text))}</div>
+        <div class="gp-scroll"><table class="stand gp-box"><thead><tr><th class="tm">Player</th>${(g.labels || []).map(l => `<th>${esc(l)}</th>`).join("")}</tr></thead><tbody>
+        ${g.athletes.map(a => `<tr${a.starter ? ' class="starter"' : ""}><td class="tm">${esc((a.athlete || {}).shortName || (a.athlete || {}).displayName || "")}${(a.athlete || {}).position && (a.athlete.position.abbreviation) ? ` <span class="small muted">${esc(a.athlete.position.abbreviation)}</span>` : ""}</td>${(a.stats || []).map(x => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}
+        </tbody></table></div>`).join("")));
+    }
+    // Before the game: injuries
+    if (pre) {
+      const inj = c => (((d.injuries || []).find(t => String((t.team || {}).id) === tid(c)) || {}).injuries || []);
+      const list = [away, home].map(c => ({ c, items: inj(c) })).filter(x => x.items.length);
+      if (list.length) parts.push(sec("g-injuries", "Injuries", list.reduce((n, x) => n + x.items.length, 0), list.map(x => `<div class="gp-group">${esc(tname(x.c))}</div>
+        ${x.items.slice(0, 12).map(i => `<div class="row tp-inj"><span>${esc((i.athlete || {}).displayName || "")} <span class="small muted">${esc(((i.athlete || {}).position || {}).abbreviation || "")}</span></span><span class="inj ${/out|reserve/i.test(i.status || "") ? "out" : /doubt/i.test(i.status || "") ? "doubt" : "q"}">${esc(i.status || "")}</span></div>`).join("")}`).join("")));
+    }
+    if (parts.length === 1) parts.push(`<div class="empty">${pre ? "Stats show up once the game starts." : "No stats for this game yet."}</div>`);
+    box.innerHTML = parts.join("");
+    box.querySelectorAll("details[data-sec]").forEach(dt => dt.addEventListener("toggle", () => {
+      const m = { ...(store.get("teamSecs") || {}) }; m[dt.dataset.sec] = dt.open; store.set("teamSecs", m);
+    }));
   }
 
   // ------------------------------------------- games: yesterday / today / tomorrow
@@ -1949,7 +2096,9 @@
     else if (live) status = `<div class="status live">● Live · ${esc(g.detail)}</div>`;
     else if (done) status = `<div class="status">${esc(g.detail || "Final")}</div>`;
     else status = `<div class="status" style="text-transform:none;letter-spacing:0;font-size:13px;color:var(--ink);font-weight:600">${g.tbd ? "Time TBD" : esc(timeIn(g.start, s.timezone))}</div>`;
-    return `<div class="row ${fav ? "fav" : ""}">
+    const tapGame = LEAGUE[g.league] && !isPeople(g.league) && !g.postponed;
+    if (tapGame) status = status.replace(/<\/div>$/, ` <span class="game-more">${live || done ? "Stats" : "Preview"} ›</span></div>`);
+    return `<div class="row ${fav ? "fav" : ""} ${tapGame ? "tap-game" : ""}" ${tapGame ? `data-game="${esc(g.key)}"` : ""}>
       ${fav ? '<div class="small star" aria-label="Your team">★ Your team</div>' : ""}
       ${teamLine(g.away, showScore, aWin, g.league)}
       ${teamLine(g.home, showScore, hWin, g.league)}
