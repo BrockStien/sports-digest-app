@@ -93,11 +93,11 @@ async function athletes(league: string) {
       const years = [now.getUTCFullYear(), ...(now.getUTCMonth() < 4 ? [now.getUTCFullYear() - 1] : [])];
       for (const y of years) fromBoard(await espn(`${SB}?dates=${y}`).catch(() => null));
     } else {
-      // Golf: this week's field, then the fields of the last 8 finished tournaments (offseason included).
+      // Golf: this week's field, then the fields of the last 20 finished tournaments (so the majors stay in through the fall).
       const cur = await espn(SB).catch(() => null);
       fromBoard(cur);
       const done = ((cur?.leagues?.[0]?.calendar ?? []) as any[])
-        .filter(c => c?.id && Date.parse(c.endDate) < now.getTime()).slice(-8);
+        .filter(c => c?.id && Date.parse(c.endDate) < now.getTime()).slice(-20);
       const ymd = (iso: string) => iso.slice(0, 10).replace(/-/g, "");
       await Promise.all(done.map(async c => {
         const byEvent = await espn(`${SB}?event=${c.id}`).catch(() => null);
