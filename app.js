@@ -974,6 +974,18 @@
     // Tapping in the header area while it's hidden can't hit anything; new pages start with it showing.
     showHeader = () => { document.body.classList.remove("hdr-hide"); last = window.scrollY; };
   })();
+  // Tap a pinned league/team name partway through its section: jump back to the top of that section
+  // (instead of closing it or opening the team page; those still work when it isn't pinned).
+  document.addEventListener("click", e => {
+    const head = e.target.closest(".sched-card > .card-head, .league-sec[open] > summary.card-head");
+    if (!head) return;
+    const sec = head.parentElement;
+    if (sec.getBoundingClientRect().top > head.getBoundingClientRect().top - 2) return;   // not pinned
+    e.preventDefault(); e.stopPropagation();
+    const bar = document.querySelector("#view .sticky-head, #view header.top:not(.static)");
+    const off = (bar ? bar.offsetHeight : 0) + 8;   // scrolling up brings the header back, so leave room for it
+    window.scrollTo({ top: Math.max(0, window.scrollY + sec.getBoundingClientRect().top - off), behavior: "smooth" });
+  }, true);
   function restoreScroll(y) {
     if (!y) { window.scrollTo(0, 0); return; }
     let tries = 0, stop = false;
