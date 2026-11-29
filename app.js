@@ -949,11 +949,29 @@
   // ------------------------------------------------------------ team pages
   // Tap a team (Schedule tab, standings) for its record, next games, results, injuries, news and roster.
   state.teamPages = {};
+  // Going back from a game or team page puts you where you were on the screen. The page behind may
+  // still be loading, so keep trying for a couple of seconds until it's tall enough (stop if you scroll).
+  function restoreScroll(y) {
+    if (!y) { window.scrollTo(0, 0); return; }
+    let tries = 0, stop = false;
+    const quit = () => { stop = true; };
+    window.addEventListener("touchstart", quit, { once: true, passive: true });
+    window.addEventListener("wheel", quit, { once: true, passive: true });
+    const go = () => {
+      if (stop) return;
+      window.scrollTo(0, y);
+      if (Math.abs(window.scrollY - y) > 2 && ++tries < 25) setTimeout(go, 100);
+      else { window.removeEventListener("touchstart", quit); window.removeEventListener("wheel", quit); }
+    };
+    requestAnimationFrame(go);
+  }
   function openTeam(key) {
     const [league, id] = key.split(":");
     if (!LEAGUE[league] || !id) return;
     const fromPickem = state.tab === "chat" && state.chat.thread === "pickem";
-    state.teamView = { league, id, from: state.tab === "team" ? (state.teamView || {}).from : state.tab,
+    const again = state.tab === "team";
+    state.teamView = { league, id, from: again ? (state.teamView || {}).from : state.tab,
+      y: again ? (state.teamView || {}).y : window.scrollY,
       pickem: state.tab === "team" ? !!(state.teamView || {}).pickem : fromPickem };   // from Pick'em: skip "Upcoming"
     state.tab = "team"; renderApp(); window.scrollTo(0, 0);
   }
@@ -980,7 +998,7 @@
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
       </header>
       <div id="teamPage"><div class="empty">Loading team…</div></div>`;
-    document.getElementById("teamBack").onclick = () => { state.tab = state.teamView.from || "sched"; renderApp(); window.scrollTo(0, 0); };
+    document.getElementById("teamBack").onclick = () => { state.tab = state.teamView.from || "sched"; renderApp(); restoreScroll(state.teamView.y); };
     document.getElementById("refresh").onclick = () => loadTeamPage(true);
     paintTeamPage();
     loadTeamPage(false);
@@ -1360,14 +1378,17 @@
   function openGame(key) {
     const [league, id] = key.split(":");
     if (!LEAGUE[league] || !id) return;
-    state.gameView = { league, id, from: state.tab === "game" ? (state.gameView || {}).from : state.tab };
+    const again = state.tab === "game";
+    state.gameView = { league, id, from: again ? (state.gameView || {}).from : state.tab, y: again ? (state.gameView || {}).y : window.scrollY };
     state.tab = "game"; renderApp(); window.scrollTo(0, 0);
   }
   $app.addEventListener("click", e => {
     const og = e.target.closest("[data-open-game]");
     if (og) { e.preventDefault(); openGame(og.dataset.openGame); return; }
     const row = e.target.closest("[data-game]");
-    if (!row || e.target.closest("button, a, summary, details, input, select, label, [data-team]")) return;
+    if (!row) return;
+    const skip = e.target.closest("button, a, summary, input, select, label, [data-team]");   // only controls inside the row
+    if (skip && row.contains(skip)) return;
     openGame(row.dataset.game);
   });
   let gameTimer = null;
@@ -1388,7 +1409,7 @@
       <header class="top sticky-top"><div><button class="btn link back" type="button" id="gameBack">‹ Back</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
       <div id="gamePage"><div class="empty">Loading game…</div></div>`;
-    document.getElementById("gameBack").onclick = () => { clearInterval(gameTimer); state.tab = state.gameView.from || "today"; renderApp(); window.scrollTo(0, 0); };
+    document.getElementById("gameBack").onclick = () => { clearInterval(gameTimer); state.tab = state.gameView.from || "today"; renderApp(); restoreScroll(state.gameView.y); };
     document.getElementById("refresh").onclick = () => loadGamePage(true);
     paintGamePage();
     loadGamePage(false);
