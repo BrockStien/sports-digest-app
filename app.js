@@ -1269,6 +1269,12 @@
     const [m, startM] = [+p.month, contest === "mlb" ? 2 : 8];
     return Date.UTC(m >= startM ? +p.year : +p.year - 1, startM - 1, 1, 6);
   }
+  // Leaderboard seasons: 0 = this one, -1 = last season, ...
+  const pkSeasonFrom = (contest, off = 0) => { const d = new Date(pkSeasonStart(contest)); d.setUTCFullYear(d.getUTCFullYear() + off); return +d; };
+  function pkSeasonLabel(contest, from) {
+    const y = new Date(from).getUTCFullYear();
+    return ["mlb", "nfl", "cfb"].includes(contest) ? `${y} season` : `${y}–${String((y + 1) % 100).padStart(2, "0")} season`;
+  }
   // How far back the ‹ button goes for Tuesday–Monday weeks: to the start of the season.
   const pkMinOff = pk => -Math.ceil((pkWeekStart().at - pkSeasonStart(pk.contest)) / (7 * 864e5));
   function pkCalLabel(ymd) {
@@ -1332,7 +1338,7 @@
     };
     document.querySelectorAll("[data-contest]").forEach(b => b.onclick = () => {
       if (b.dataset.contest === pk.contest && !pk.setup) return;
-      Object.assign(pk, { contest: b.dataset.contest, setup: false, at: 0, tbDraft: null, calOff: 0, cal: null, games: [], weekly: {}, picks: [], board: [], tiebreaks: [] });
+      Object.assign(pk, { contest: b.dataset.contest, setup: false, at: 0, tbDraft: null, calOff: 0, cal: null, seasonOff: 0, games: [], weekly: {}, picks: [], board: [], tiebreaks: [] });
       renderPickem(g); window.scrollTo(0, 0);
     });
     // A tab always shows that view, so it also closes "Choose which games count" (same as Cancel).
@@ -1357,10 +1363,14 @@
     const [picks, board, tbs] = await Promise.all([
       sb.from("pickem_picks").select("*").eq("group_id", g.id).eq("contest", c)
         .or(`starts_at.gt.${new Date(Date.now() - 8 * 864e5).toISOString()},period.eq.${period}`).then(x => x.data || []),
-      sb.rpc("pickem_board", { g: g.id, contest: c, period }).then(x => x.data || []),
+      sb.rpc("pickem_board", { g: g.id, contest: c, period: pk.seasonOff ? "none" : period, season_from: new Date(pkSeasonFrom(c, pk.seasonOff || 0)).toISOString() }).then(x => x.data || []),
       sb.from("pickem_tiebreaks").select("*").eq("group_id", g.id).eq("contest", c).eq("period", period).then(x => x.data || []),
     ]);
     if (pk !== state.pk || pk.contest !== c) return;   // switched to another Pick'em while this loaded
+    if (pk.firstPickFor !== c) {
+      const { data: fp } = await sb.from("pickem_picks").select("starts_at").eq("group_id", g.id).eq("contest", c).order("starts_at").limit(1);
+      pk.firstPick = fp && fp[0] ? Date.parse(fp[0].starts_at) : Date.now(); pk.firstPickFor = c;
+    }
     Object.assign(pk, { games: games.games, weekly: games.weekly, cal: games.cal, picks, board, tiebreaks: tbs, at: Date.now() });
     if (state.chat.thread === "pickem" && state.chat.groupId === g.id) paintPickem(g);
   }
@@ -1383,6 +1393,15 @@
       <div class="pk-week-t"><div class="kicker">${off === 0 ? "This week" : off === 1 ? "Next week" : off === -1 ? "Last week" : off < 0 ? `${-off} weeks ago` : `In ${off} weeks`}</div><b>${esc(pkCalLabel(pk.cal.ymd))}</b>
         <div class="small muted">${pk.games.length} game${pk.games.length === 1 ? "" : "s"} · you've picked ${picked}${open ? ` · ${open} still open` : ""}</div></div>
       <button type="button" class="icon-btn" data-cal="1" ${off >= 4 ? "disabled" : ""} aria-label="Next week">›</button></div>`;
+  }
+  function wirePkSeason(g, box) {
+    const pk = state.pk;
+    box.querySelectorAll("[data-season]").forEach(b => b.onclick = async () => {
+      pk.seasonOff = Math.min(0, (pk.seasonOff || 0) + +b.dataset.season);
+      box.querySelectorAll("[data-season]").forEach(x => x.disabled = true);
+      const { data } = await sb.rpc("pickem_board", { g: g.id, contest: pk.contest, period: pk.seasonOff ? "none" : pkPeriod(pk), season_from: new Date(pkSeasonFrom(pk.contest, pk.seasonOff)).toISOString() });
+      pk.board = data || []; paintPickem(g);
+    });
   }
   function wirePkNav(g, box) {
     const pk = state.pk;
@@ -1412,11 +1431,27 @@
     const day = d => new Intl.DateTimeFormat("en-US", { timeZone: s.timezone, weekday: "short", month: "short", day: "numeric" }).format(d);
     const ownerLink = owner ? `<p class="small muted center"><button type="button" class="btn link small" id="pkSetup">⚙ Pick'em settings</button></p>` : "";
     if (pk.view === "board") {
-      const rows = pk.board;
-      box.innerHTML = rows.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th><th>Week</th><th>Season</th><th>%</th></tr></thead><tbody>
+      const off = pk.seasonOff || 0, from = pkSeasonFrom(pk.contest, off), past = off < 0;
+      const rows = past ? pk.board.filter(x => x.sw + x.sl + x.sp > 0) : pk.board;
+      const nav = `<div class="pk-week">
+        <button type="button" class="icon-btn" data-season="-1" ${(pk.firstPick || Date.now()) >= from ? "disabled" : ""} aria-label="Previous season">‹</button>
+        <div class="pk-week-t"><div class="kicker">${past ? "Final standings" : "This season"}</div><b>${esc(pkSeasonLabel(pk.contest, from))}</b></div>
+        <button type="button" class="icon-btn" data-season="1" ${off >= 0 ? "disabled" : ""} aria-label="Next season">›</button></div>`;
+      const dateF = t => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }).format(new Date(t));
+      if (past) {
+        const end = new Date(from); end.setUTCFullYear(end.getUTCFullYear() + 1);
+        box.innerHTML = nav + (rows.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th><th>Season</th><th>%</th></tr></thead><tbody>
+          ${rows.map((x, i) => `<tr class="${x.user_id === me() ? "mine" : ""}"><td class="tm"><span class="rk">${i + 1}</span>${i === 0 && x.sw > 0 ? "🏆 " : ""}${esc(x.name)}</td>
+            <td><b>${x.sw}-${x.sl}</b>${x.sp ? `-${x.sp}` : ""}</td><td>${x.sw + x.sl ? Math.round(100 * x.sw / (x.sw + x.sl)) + "%" : "—"}</td></tr>`).join("")}
+          </tbody></table></section><p class="small muted center">${esc(dateF(from))} to ${esc(dateF(+end - 864e5))}. 🏆 = season champion.</p>` : `<div class="empty">No picks that season.</div>`);
+        wirePkSeason(g, box);
+        return;
+      }
+      box.innerHTML = nav + (rows.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th><th>Week</th><th>Season</th><th>%</th></tr></thead><tbody>
         ${rows.map((x, i) => `<tr class="${x.user_id === me() ? "mine" : ""}"><td class="tm"><span class="rk">${i + 1}</span>${i === 0 && x.sw > 0 ? "👑 " : ""}${esc(x.name)}</td>
           <td>${x.ww}-${x.wl}</td><td><b>${x.sw}-${x.sl}</b>${x.sp ? `-${x.sp}` : ""}</td><td>${x.sw + x.sl ? Math.round(100 * x.sw / (x.sw + x.sl)) + "%" : "—"}</td></tr>`).join("")}
-        </tbody></table></section><p class="small muted center">${pkWeekly(pk) ? `Week = ${esc((LEAGUE[pk.contest] || {}).name || "")} ${esc(pkPeriodLabel(pk))}, the week shown in Make picks.` : `Week = ${esc(pkCalLabel((pk.cal && pk.cal.ymd) || pkWeekStart().ymd).replace("Week of ", ""))}, the week shown in Make picks (Tuesday to Monday).`} Season = since ${esc(new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }).format(new Date(pkSeasonStart(pk.contest))))}. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`;
+        </tbody></table></section><p class="small muted center">${pkWeekly(pk) ? `Week = ${esc((LEAGUE[pk.contest] || {}).name || "")} ${esc(pkPeriodLabel(pk))}, the week shown in Make picks.` : `Week = ${esc(pkCalLabel((pk.cal && pk.cal.ymd) || pkWeekStart().ymd).replace("Week of ", ""))}, the week shown in Make picks (Tuesday to Monday).`} Season = since ${esc(new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }).format(new Date(pkSeasonStart(pk.contest))))}. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`);
+      wirePkSeason(g, box);
     } else if (pk.view === "results") {
       // The week on screen (‹ › go back through the whole season).
       const period = pkPeriod(pk);
