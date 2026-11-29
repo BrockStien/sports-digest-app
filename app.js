@@ -1308,6 +1308,7 @@
       ? await sb.rpc("clear_pick", { g: g.id, lg, ev })
       : await sb.rpc("make_pick", { g: g.id, lg, ev, team: teamId, team_name: t.name, matchup: `${gm.away.name} @ ${gm.home.name}`, starts: new Date(gm.start).toISOString() });
     if (res.error) { toast(res.error.message || "Couldn't save your pick"); return; }
+    delete state.pkSum[g.id];
     pk.picks = pk.picks.filter(p => !(p.user_id === me() && `${p.league}:${p.event_id}` === key));
     if (!(cur && cur.team_id === teamId)) pk.picks.push({ group_id: g.id, user_id: me(), league: lg, event_id: ev, team_id: teamId, team_name: t.name, matchup: `${gm.away.name} @ ${gm.home.name}`, starts_at: new Date(gm.start).toISOString(), result: null });
     paintPickem(g);
@@ -1492,6 +1493,51 @@
     }));
   }
 
+
+  // ------------------------------------------------------------ Pick'em shortcut on the Games tab
+  // One card per group that has Pick'em set up: how many open games you still need to pick; tap = straight in.
+  state.pkSum = {};
+  function pkBannerHtml() {
+    const groups = (state.chat.groups || []).filter(g => g.pickem && ((g.pickem.teams || []).length || (g.pickem.leagues || []).length)).slice(0, 3);
+    return groups.map(g => {
+      const x = state.pkSum[g.id];
+      const sub = !x ? "Make your picks" : x.open === 0 ? "No open games right now" : x.toPick === 0 ? `All ${x.open} picked ✓` : `${x.toPick} game${x.toPick === 1 ? "" : "s"} still to pick`;
+      return `<button type="button" class="card pk-banner ${x && x.toPick ? "due" : ""}" data-pk-open="${esc(g.id)}">
+        <span class="pk-trophy">🏆</span><span class="sg-t"><b>Pick'em · ${esc(g.name)}</b><span class="small ${x && x.toPick ? "" : "muted"}">${esc(sub)}${x && x.week ? ` · ${esc(x.week)}` : ""}</span></span><span class="chev">›</span></button>`;
+    }).join("");
+  }
+  async function refreshPkBanner() {
+    try {
+      if (state.chat.ok === false) return;
+      if (!state.chat.groups) await loadGroups();
+      const groups = (state.chat.groups || []).filter(g => g.pickem && ((g.pickem.teams || []).length || (g.pickem.leagues || []).length)).slice(0, 3);
+      if (!groups.length) return paintPkBanner();
+      paintPkBanner();
+      await Promise.all(groups.map(async g => {
+        const cur = state.pkSum[g.id];
+        if (cur && Date.now() - cur.at < 10 * 60e3) return;
+        const [games, mine] = await Promise.all([
+          pkGames(g.pickem, {}),
+          sb.from("pickem_picks").select("league,event_id").eq("group_id", g.id).eq("user_id", me()).gt("starts_at", new Date().toISOString()).then(x => x.data || []),
+        ]);
+        const all = [...games.games, ...Object.values(games.weekly || {}).flatMap(w => w.games)];
+        const open = all.filter(x => x.state === "pre" && +x.start > Date.now());
+        const picked = new Set(mine.map(p => `${p.league}:${p.event_id}`));
+        const nfl = (games.weekly || {}).nfl;
+        state.pkSum[g.id] = { at: Date.now(), open: open.length, toPick: open.filter(x => !picked.has(x.key)).length, week: nfl && nfl.week ? `NFL Week ${nfl.week}` : "" };
+      }));
+      paintPkBanner();
+    } catch { /* the shortcut is optional */ }
+  }
+  function paintPkBanner() {
+    const el = document.getElementById("pkBanner");
+    if (el) el.innerHTML = pkBannerHtml();
+  }
+  $app.addEventListener("click", e => {
+    const b = e.target.closest("[data-pk-open]");
+    if (b) { e.preventDefault(); state.pk = null; openGroup(b.dataset.pkOpen, "pickem"); }
+  });
+
   // ------------------------------------------- games: yesterday / today / tomorrow
   const favSet = () => new Set((state.sub ? state.sub.favorite_teams : []).map(f => f.toLowerCase()));
   const DAYS = [[-1, "Yesterday"], [0, "Today"], [1, "Tomorrow"]];
@@ -1542,8 +1588,10 @@
         <span class="small muted" id="updated"></span>
       </div>
       ${hasFavs ? "" : addFavsBox("Pick your favorite teams to see their games first, with tickets and alerts.")}
+      <div id="pkBanner">${pkBannerHtml()}</div>
       <div id="games"><div class="empty">Loading games…</div></div>`;
     document.getElementById("refresh").onclick = () => loadDay(state.day);
+    refreshPkBanner();
     document.querySelectorAll("[data-day]").forEach(b => b.onclick = () => {
       state.day = +b.dataset.day; state.showAllCollege = false; renderToday();
     });
