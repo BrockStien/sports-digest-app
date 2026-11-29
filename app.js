@@ -1263,6 +1263,14 @@
     }
     return pkCalLabel((pk.cal && pk.cal.ymd) || pkWeekStart().ymd);
   }
+  // Seasons: MLB from Feb 1; everything else from Aug 1 (NFL, college, NBA, NHL all start in the fall).
+  function pkSeasonStart(contest, t = Date.now()) {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "numeric" }).formatToParts(new Date(t)).map(x => [x.type, x.value]));
+    const [m, startM] = [+p.month, contest === "mlb" ? 2 : 8];
+    return Date.UTC(m >= startM ? +p.year : +p.year - 1, startM - 1, 1, 6);
+  }
+  // How far back the ‹ button goes for Tuesday–Monday weeks: to the start of the season.
+  const pkMinOff = pk => -Math.ceil((pkWeekStart().at - pkSeasonStart(pk.contest)) / (7 * 864e5));
   function pkCalLabel(ymd) {
     const f = (t, o) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o }).format(new Date(t));
     const a = Date.parse(ymd + "T12:00:00Z"), b = a + 6 * 864e5;
@@ -1356,6 +1364,40 @@
     Object.assign(pk, { games: games.games, weekly: games.weekly, cal: games.cal, picks, board, tiebreaks: tbs, at: Date.now() });
     if (state.chat.thread === "pickem" && state.chat.groupId === g.id) paintPickem(g);
   }
+  function pkNavHtml(pk, mine) {
+    const w = pkWeekly(pk);
+    if (w) {
+      const lg = pk.contest, max = (PK_WEEKLY[lg].max || {})[w.type] || 18;
+      const label = `${SEASON_TYPE[w.type] ? SEASON_TYPE[w.type] + " · " : ""}Week ${w.week}`;
+      const picked = w.games.filter(gm => mine.has(gm.key)).length, open = w.games.filter(gm => gm.state === "pre" && +gm.start > Date.now()).length;
+      return `<div class="pk-week">
+        <button type="button" class="icon-btn" data-wk="${esc(lg)}" data-dir="-1" ${w.week <= 1 ? "disabled" : ""} aria-label="Previous week">‹</button>
+        <div class="pk-week-t"><div class="kicker">${esc(LEAGUE[lg].name)}${lg === "cfb" ? " · Top 25 games" : ""}</div><b>${esc(label)}</b>
+          <div class="small muted">${w.games.length} game${w.games.length === 1 ? "" : "s"} · you've picked ${picked}${open ? ` · ${open} still open` : ""}</div></div>
+        <button type="button" class="icon-btn" data-wk="${esc(lg)}" data-dir="1" ${w.week >= max ? "disabled" : ""} aria-label="Next week">›</button></div>`;
+    }
+    if (!pk.cal) return "";
+    const off = pk.cal.off, picked = pk.games.filter(gm => mine.has(gm.key)).length, open = pk.games.filter(gm => gm.state === "pre" && +gm.start > Date.now()).length;
+    return `<div class="pk-week">
+      <button type="button" class="icon-btn" data-cal="-1" ${off <= pkMinOff(pk) ? "disabled" : ""} aria-label="Previous week">‹</button>
+      <div class="pk-week-t"><div class="kicker">${off === 0 ? "This week" : off === 1 ? "Next week" : off === -1 ? "Last week" : off < 0 ? `${-off} weeks ago` : `In ${off} weeks`}</div><b>${esc(pkCalLabel(pk.cal.ymd))}</b>
+        <div class="small muted">${pk.games.length} game${pk.games.length === 1 ? "" : "s"} · you've picked ${picked}${open ? ` · ${open} still open` : ""}</div></div>
+      <button type="button" class="icon-btn" data-cal="1" ${off >= 4 ? "disabled" : ""} aria-label="Next week">›</button></div>`;
+  }
+  function wirePkNav(g, box) {
+    const pk = state.pk;
+    box.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => {
+      const lg = b.dataset.wk, w = pk.weekly[lg];
+      pk.weekSel = { ...(pk.weekSel || {}), [lg]: { week: w.week + +b.dataset.dir, type: w.type } };
+      pk.at = 0; pk.tbDraft = null; box.querySelectorAll("[data-wk]").forEach(x => x.disabled = true);
+      loadPickem(g);
+    });
+    box.querySelectorAll("[data-cal]").forEach(b => b.onclick = () => {
+      pk.calOff = (pk.calOff || 0) + +b.dataset.cal; pk.tbDraft = null;
+      pk.at = 0; box.querySelectorAll("[data-cal]").forEach(x => x.disabled = true);
+      loadPickem(g);
+    });
+  }
   function paintPickem(g) {
     const box = document.getElementById("pk"), pk = state.pk;
     if (!box) return;
@@ -1374,17 +1416,20 @@
       box.innerHTML = rows.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th><th>Week</th><th>Season</th><th>%</th></tr></thead><tbody>
         ${rows.map((x, i) => `<tr class="${x.user_id === me() ? "mine" : ""}"><td class="tm"><span class="rk">${i + 1}</span>${i === 0 && x.sw > 0 ? "👑 " : ""}${esc(x.name)}</td>
           <td>${x.ww}-${x.wl}</td><td><b>${x.sw}-${x.sl}</b>${x.sp ? `-${x.sp}` : ""}</td><td>${x.sw + x.sl ? Math.round(100 * x.sw / (x.sw + x.sl)) + "%" : "—"}</td></tr>`).join("")}
-        </tbody></table></section><p class="small muted center">${pkWeekly(pk) ? `Week = ${esc((LEAGUE[pk.contest] || {}).name || "")} ${esc(pkPeriodLabel(pk))}, the week shown in Make picks.` : `Week = ${esc(pkCalLabel((pk.cal && pk.cal.ymd) || pkWeekStart().ymd).replace("Week of ", ""))}, the week shown in Make picks (Tuesday to Monday).`} Season = since August 1. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`;
+        </tbody></table></section><p class="small muted center">${pkWeekly(pk) ? `Week = ${esc((LEAGUE[pk.contest] || {}).name || "")} ${esc(pkPeriodLabel(pk))}, the week shown in Make picks.` : `Week = ${esc(pkCalLabel((pk.cal && pk.cal.ymd) || pkWeekStart().ymd).replace("Week of ", ""))}, the week shown in Make picks (Tuesday to Monday).`} Season = since ${esc(new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }).format(new Date(pkSeasonStart(pk.contest))))}. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`;
     } else if (pk.view === "results") {
-      const done = pk.picks.filter(p => p.starts_at <= new Date().toISOString());
+      // The week on screen (‹ › go back through the whole season).
+      const period = pkPeriod(pk);
+      const done = pk.picks.filter(p => p.starts_at <= new Date().toISOString() && (p.period || "") === period);
       const byGame = new Map();
       for (const p of done) { const k = `${p.league}:${p.event_id}`; if (!byGame.has(k)) byGame.set(k, []); byGame.get(k).push(p); }
       const name = id => (state.chat.members.find(m => m.user_id === id) || {}).display_name || "Former member";
       const mark = p => p.result === "win" ? "✅" : p.result === "loss" ? "❌" : p.result === "push" ? "➖" : p.result === "void" ? "🚫" : "⏳";
-      box.innerHTML = byGame.size ? `<section class="card">${[...byGame.values()].sort((a, b) => b[0].starts_at.localeCompare(a[0].starts_at)).map(ps => `
+      box.innerHTML = pkNavHtml(pk, mine) + (byGame.size ? `<section class="card">${[...byGame.values()].sort((a, b) => b[0].starts_at.localeCompare(a[0].starts_at)).map(ps => `
         <div class="row pk-res"><div class="small muted">${esc(day(new Date(ps[0].starts_at)))} · ${esc(ps[0].matchup)}</div>
           <div class="pk-who">${ps.map(p => `<span class="pk-chip ${p.result || ""}">${mark(p)} ${esc(name(p.user_id))}: ${esc(p.team_name)}</span>`).join("")}</div></div>`).join("")}</section>
-        <p class="small muted center">✅ right · ❌ wrong · ➖ tie · 🚫 picked after the start · ⏳ waiting for the final</p>` : `<div class="empty">No finished picks in the last week.</div>`;
+        <p class="small muted center">✅ right · ❌ wrong · ➖ tie · 🚫 picked after the start · ⏳ waiting for the final</p>` : `<div class="empty">No finished picks this week.</div>`);
+      wirePkNav(g, box);
     } else {
       const nameOfM = id => (state.chat.members.find(m => m.user_id === id) || {}).display_name || "Former member";
       // Once a game starts: how the group split, who's on each side, and a tag for a lone pick.
@@ -1427,48 +1472,15 @@
         </section>`;
       };
       const blocks = [];
-      for (const [lg, w] of Object.entries(pk.weekly || {})) {
-        const max = (PK_WEEKLY[lg].max || {})[w.type] || 18;
-        const label = `${SEASON_TYPE[w.type] ? SEASON_TYPE[w.type] + " · " : ""}Week ${w.week}`;
-        const picked = w.games.filter(gm => mine.has(gm.key)).length, open = w.games.filter(gm => gm.state === "pre" && +gm.start > Date.now()).length;
-        let lastDay = "";
-        const list = w.games.map(gm => {
-          const d = day(gm.start), head = d !== lastDay ? `<div class="pk-day">${esc(d)}</div>` : "";
-          lastDay = d;
-          return head + card(gm, false);
-        }).join("");
-        blocks.push(`<div class="pk-week">
-          <button type="button" class="icon-btn" data-wk="${esc(lg)}" data-dir="-1" ${w.week <= 1 ? "disabled" : ""} aria-label="Previous week">‹</button>
-          <div class="pk-week-t"><div class="kicker">${esc(LEAGUE[lg].name)}${lg === "cfb" ? " · Top 25 games" : ""}</div><b>${esc(label)}</b>
-            <div class="small muted">${w.games.length} game${w.games.length === 1 ? "" : "s"} · you've picked ${picked}${open ? ` · ${open} still open` : ""}</div></div>
-          <button type="button" class="icon-btn" data-wk="${esc(lg)}" data-dir="1" ${w.week >= max ? "disabled" : ""} aria-label="Next week">›</button>
-        </div>${w.failed ? `<div class="empty">Couldn't load this week. Tap ↻ to try again.</div>` : list || `<div class="empty">No games this week.</div>`}`);
-      }
-      if (pk.cal) {   // Our teams, NBA, NHL, MLB, college hoops: Tuesday–Monday weeks with ‹ ›
-        const off = pk.cal.off, picked = pk.games.filter(gm => mine.has(gm.key)).length, open = pk.games.filter(gm => gm.state === "pre" && +gm.start > Date.now()).length;
-        let lastDay = "";
-        const list = pk.games.map(gm => { const d = day(gm.start), head = d !== lastDay ? `<div class="pk-day">${esc(d)}</div>` : ""; lastDay = d; return head + card(gm, false); }).join("");
-        blocks.push(`<div class="pk-week">
-          <button type="button" class="icon-btn" data-cal="-1" ${off <= -8 ? "disabled" : ""} aria-label="Previous week">‹</button>
-          <div class="pk-week-t"><div class="kicker">${off === 0 ? "This week" : off === 1 ? "Next week" : off === -1 ? "Last week" : off < 0 ? `${-off} weeks ago` : `In ${off} weeks`}</div><b>${esc(pkCalLabel(pk.cal.ymd))}</b>
-            <div class="small muted">${pk.games.length} game${pk.games.length === 1 ? "" : "s"} · you've picked ${picked}${open ? ` · ${open} still open` : ""}</div></div>
-          <button type="button" class="icon-btn" data-cal="1" ${off >= 4 ? "disabled" : ""} aria-label="Next week">›</button>
-        </div>${list || `<div class="empty">No games this week.${off === 0 ? " Tap › for next week." : ""}</div>`}`);
-      } else if (pk.games.length) blocks.push(pk.games.map(gm => card(gm)).join(""));
+      const dayList = list => { let lastDay = ""; return list.map(gm => { const d = day(gm.start), head = d !== lastDay ? `<div class="pk-day">${esc(d)}</div>` : ""; lastDay = d; return head + card(gm, false); }).join(""); };
+      const wk = pkWeekly(pk);
+      if (wk) blocks.push(pkNavHtml(pk, mine) + (wk.failed ? `<div class="empty">Couldn't load this week. Tap ↻ to try again.</div>` : dayList(wk.games) || `<div class="empty">No games this week.</div>`));
+      else if (pk.cal) blocks.push(pkNavHtml(pk, mine) + (dayList(pk.games) || `<div class="empty">No games this week.${pk.cal.off === 0 ? " Tap › for next week." : ""}</div>`));
+      else if (pk.games.length) blocks.push(pk.games.map(gm => card(gm)).join(""));
       blocks.push(pkTiebreakHtml(pk));
       box.innerHTML = blocks.length ? blocks.join("") + `<p class="small muted center">Tap a team's name to pick it, or its logo for team stats. Picks lock when each game starts, and everyone's picks show once it begins.</p>${ownerLink}`
         : `<div class="empty">No games in the next 7 days.</div>${ownerLink}`;
-      box.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => {
-        const lg = b.dataset.wk, w = pk.weekly[lg];
-        pk.weekSel = { ...(pk.weekSel || {}), [lg]: { week: w.week + +b.dataset.dir, type: w.type } };
-        pk.at = 0; box.querySelectorAll("[data-wk]").forEach(x => x.disabled = true);
-        loadPickem(g);
-      });
-      box.querySelectorAll("[data-cal]").forEach(b => b.onclick = () => {
-        pk.calOff = (pk.calOff || 0) + +b.dataset.cal; pk.tbDraft = null;
-        pk.at = 0; box.querySelectorAll("[data-cal]").forEach(x => x.disabled = true);
-        loadPickem(g);
-      });
+      wirePkNav(g, box);
       box.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => makePick(g, b.dataset.pick, b.dataset.teamId));
       wireTiebreak(g, box);
     }

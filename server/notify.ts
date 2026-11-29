@@ -968,9 +968,11 @@ async function weeklyWinner(d: Deps, gid: string, contest: string, period: strin
   const { data: tb } = await d.db.from("pickem_tiebreaks").select("user_id,guess,actual").eq("group_id", gid).eq("contest", contest).eq("period", period);
   for (const t of (tb ?? []) as any[]) { const x = by.get(t.user_id); if (x) { x.guess = t.guess; x.actual = t.actual; } }
   // Season (since Aug 1) now and before this week, for the top-3 list.
-  const y = new Date(d.now - 213 * 86400e3).getUTCFullYear();
+  // MLB seasons start Feb 1, every other league Aug 1 (same as the leaderboard).
+  const [sm, back] = contest === "mlb" ? ["02", 31] : ["08", 213];
+  const y = new Date(d.now - back * 86400e3).getUTCFullYear();
   const { data: season } = await d.db.from("pickem_picks").select("user_id,result,starts_at,period").eq("group_id", gid).eq("contest", contest)
-    .gte("starts_at", `${y}-08-01T05:00:00Z`).in("result", ["win", "loss"]);
+    .gte("starts_at", `${y}-${sm}-01T06:00:00Z`).in("result", ["win", "loss"]);
   const sNow = new Map<string, { user_id: string; w: number; l: number }>(), sBefore = new Map<string, number>();
   for (const r of (season ?? []) as any[]) {
     const x = sNow.get(r.user_id) ?? { user_id: r.user_id, w: 0, l: 0 };
