@@ -1726,6 +1726,8 @@
     box.querySelectorAll("[data-all]").forEach(b => b.onclick = () => { state.forceMine = { ...(state.forceMine || {}), [state.day]: false }; renderToday(); });
     box.querySelectorAll("details[data-league-sec]").forEach(dt => dt.addEventListener("toggle", () => {
       const m = { ...(store.get("leagueClosed") || {}) }; m[dt.dataset.leagueSec] = !dt.open; store.set("leagueClosed", m);
+      // Closed it from the pinned name partway down: bring the (now short) section back into view.
+      if (!dt.open) { const top = dt.getBoundingClientRect().top; if (top < 0) window.scrollBy(0, top - 12); }
     }));
   }
 
