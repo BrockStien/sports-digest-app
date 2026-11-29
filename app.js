@@ -1541,7 +1541,6 @@
         </div>
         <span class="small muted" id="updated"></span>
       </div>
-      ${s.active ? "" : `<p class="install">⏸ Your daily email is off. Everything is still here in the app.</p>`}
       ${hasFavs ? "" : addFavsBox("Pick your favorite teams to see their games first, with tickets and alerts.")}
       <div id="games"><div class="empty">Loading games…</div></div>`;
     document.getElementById("refresh").onclick = () => loadDay(state.day);
