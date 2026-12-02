@@ -124,10 +124,28 @@
     refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
   };
 
-  async function getJSON(url) {
+  async function fetchJSON(url) {
     const r = await fetch(url, { headers: { Accept: "application/json" } });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
+  }
+  // ESPN blocks some phones and networks (e.g. iCloud Private Relay) with "Access Denied".
+  // Then we ask our "espn" server function, which fetches the same address, and keep using it for 6 hours.
+  const ESPN_HOST = /^https:\/\/site(\.web)?\.api\.espn\.com\//;
+  let espnViaServer = (() => { try { return Number(localStorage.getItem("espnVia") || 0) > Date.now(); } catch { return false; } })();
+  function rememberEspnBackup() {
+    espnViaServer = true;
+    try { localStorage.setItem("espnVia", String(Date.now() + 6 * 3600e3)); } catch { /* fine */ }
+  }
+  async function getJSON(url) {
+    if (!ESPN_HOST.test(url) || !CFG.SUPABASE_URL) return fetchJSON(url);
+    const backup = () => fetchJSON(`${CFG.SUPABASE_URL.replace(/\/$/, "")}/functions/v1/espn?url=${encodeURIComponent(url)}`);
+    if (espnViaServer) return backup().catch(() => fetchJSON(url));
+    try { return await fetchJSON(url); }
+    catch (e) {
+      try { const d = await backup(); rememberEspnBackup(); return d; }
+      catch { throw e; }
+    }
   }
   const qs = o => new URLSearchParams(o).toString();
   function ymdIn(tz, offsetDays = 0) {
