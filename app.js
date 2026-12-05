@@ -2599,7 +2599,8 @@
         const mine = await sb.from("pickem_picks").select("contest,league,event_id").eq("group_id", g.id).eq("user_id", me()).gt("starts_at", new Date().toISOString()).then(x => x.data || []);
         const by = {};
         await Promise.all(contests.map(async c => {
-          const games = await pkGames(pkSettingsFor(g.pickem, c), {});
+          // Same games as the Make picks screen: the league's week (NFL, college football) or this Tuesday–Monday week.
+          const games = await pkGames(pkSettingsFor(g.pickem, c), PK_WEEKLY[c] ? {} : { cal: 0 });
           const all = [...games.games, ...Object.values(games.weekly || {}).flatMap(w => w.games)];
           const open = all.filter(x => x.state === "pre" && +x.start > Date.now());
           const picked = new Set(mine.filter(p => p.contest === c).map(p => `${p.league}:${p.event_id}`));
