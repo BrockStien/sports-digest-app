@@ -20,7 +20,18 @@
       try {
         const data = await getJSON(`${ESPN}/${lg.path}/scoreboard?` + qs({ ...(lg.params || {}), dates: ymd }));
         const parse = { fight: parseCard, golf: parseGolf, race: parseRace }[lg.kind] || parseGame;
-        return { league: key, games: (data.events || []).map(e => parse(e, key)) };
+        const games = (data.events || []).map(e => parse(e, key));
+        // Lower divisions (FCS college football, e.g. South Dakota State): only your favorites' games.
+        for (const grp of lg.extraGroups || []) {
+          const favs = favSet();
+          if (!favs.size) break;
+          try {
+            const more = await getJSON(`${ESPN}/${lg.path}/scoreboard?` + qs({ groups: grp, limit: "300", dates: ymd }));
+            const have = new Set(games.map(g => g.key));
+            games.push(...(more.events || []).map(e => parseGame(e, key)).filter(g => !have.has(g.key) && isFav(g, favs)));
+          } catch { /* the main list still shows */ }
+        }
+        return { league: key, games };
       } catch (e) {
         return { league: key, games: [], error: true };
       }

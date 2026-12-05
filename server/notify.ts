@@ -18,6 +18,8 @@ import webpush from "npm:web-push@3.6.7";
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports";
 // ESPN turns away requests that don't look like they come from a browser.
 const ESPN_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+// Extra ESPN groups to check for favorites' games (81 = FCS college football, e.g. South Dakota State).
+export const EXTRA_GROUPS: Record<string, string[]> = { cfb: ["81"] };
 export const LEAGUES: Record<string, { path: string; params?: Record<string, string>; name: string; emoji: string }> = {
   nfl: { path: "football/nfl", name: "NFL", emoji: "🏈" },
   nba: { path: "basketball/nba", name: "NBA", emoji: "🏀" },
@@ -1128,6 +1130,14 @@ export async function run(d: Deps) {
       const url = `${ESPN}/${L.path}/scoreboard?` + new URLSearchParams({ ...(L.params ?? {}), dates: ymd });
       try {
         const games = parseScoreboard(await d.fetchJSON(url), lg);
+        // Lower divisions (FCS college football): only games someone's favorite plays in, added to the league's list.
+        for (const grp of EXTRA_GROUPS[lg] ?? []) {
+          try {
+            const more = parseScoreboard(await d.fetchJSON(`${ESPN}/${L.path}/scoreboard?` + new URLSearchParams({ groups: grp, limit: "300", dates: ymd })), lg);
+            const have = new Set(games.map(g => g.key));
+            games.push(...more.filter(g => !have.has(g.key) && users.some(u => follows(u, g))));
+          } catch (err) { log.errors.push(`${lg} group ${grp} ${ymd}: ${err}`); }
+        }
         boards.set(k, games);
         if (BACKUP[lg] && games.length && new Date(d.now).getUTCMinutes() % 10 === 0)
           copies.push({ key: `espn:${k}`, value: JSON.stringify(games.map(({ plays: _p, summary: _s, ...g }) => g)) });

@@ -18,7 +18,7 @@
     { key: "nhl", name: "NHL", path: "hockey/nhl" },
     { key: "mlb", name: "MLB", path: "baseball/mlb" },
     { key: "cfb", name: "College Football", path: "football/college-football",
-      params: { groups: "80", limit: "300" }, teamParams: { limit: "1000" }, busy: 12 },
+      params: { groups: "80", limit: "300" }, extraGroups: ["81"], teamParams: { limit: "1000" }, busy: 12 },
     { key: "cbb", name: "Men's College Basketball", path: "basketball/mens-college-basketball",
       params: { groups: "50", limit: "400" }, teamParams: { limit: "1000" }, busy: 12 },
     { key: "ufc", name: "UFC", path: "mma/ufc", kind: "fight" },
@@ -2656,7 +2656,18 @@
       try {
         const data = await getJSON(`${ESPN}/${lg.path}/scoreboard?` + qs({ ...(lg.params || {}), dates: ymd }));
         const parse = { fight: parseCard, golf: parseGolf, race: parseRace }[lg.kind] || parseGame;
-        return { league: key, games: (data.events || []).map(e => parse(e, key)) };
+        const games = (data.events || []).map(e => parse(e, key));
+        // Lower divisions (FCS college football, e.g. South Dakota State): only your favorites' games.
+        for (const grp of lg.extraGroups || []) {
+          const favs = favSet();
+          if (!favs.size) break;
+          try {
+            const more = await getJSON(`${ESPN}/${lg.path}/scoreboard?` + qs({ groups: grp, limit: "300", dates: ymd }));
+            const have = new Set(games.map(g => g.key));
+            games.push(...(more.events || []).map(e => parseGame(e, key)).filter(g => !have.has(g.key) && isFav(g, favs)));
+          } catch { /* the main list still shows */ }
+        }
+        return { league: key, games };
       } catch (e) {
         return { league: key, games: [], error: true };
       }

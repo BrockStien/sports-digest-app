@@ -13,7 +13,7 @@
     { key: "nhl", name: "NHL", path: "hockey/nhl" },
     { key: "mlb", name: "MLB", path: "baseball/mlb" },
     { key: "cfb", name: "College Football", path: "football/college-football",
-      params: { groups: "80", limit: "300" }, teamParams: { limit: "1000" }, busy: 12 },
+      params: { groups: "80", limit: "300" }, extraGroups: ["81"], teamParams: { limit: "1000" }, busy: 12 },
     { key: "cbb", name: "Men's College Basketball", path: "basketball/mens-college-basketball",
       params: { groups: "50", limit: "400" }, teamParams: { limit: "1000" }, busy: 12 },
     { key: "ufc", name: "UFC", path: "mma/ufc", kind: "fight" },
