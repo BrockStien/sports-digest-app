@@ -298,11 +298,13 @@
           let data = await getJSON(`${ESPN}/${LEAGUE[t.league].path}/teams/${t.id}/schedule`);
           // After the season ESPN shows the playoff schedule, which is empty for teams that missed the playoffs:
           // fall back to the regular season (for "Last game" and the next-season line).
-          if (!(data.events || []).length && ((data.season || {}).type === 3)) {
+          // In the playoffs ESPN lists only playoff games: add the regular season so "Past games" is the whole season.
+          if ((data.season || {}).type === 3) {
             const reg = await getJSON(`${ESPN}/${LEAGUE[t.league].path}/teams/${t.id}/schedule?seasontype=2`).catch(() => null);
-            if (reg && (reg.events || []).length) data = { ...reg, team: data.team || reg.team };
+            if (reg && (reg.events || []).length) data = { ...reg, team: data.team || reg.team, events: [...(reg.events || []), ...(data.events || [])] };
           }
-          const games = (data.events || []).map(e => parseGame(e, t.league)).filter(g => g.start).sort((a, b) => a.start - b.start);
+          const byKey = new Map((data.events || []).map(e => parseGame(e, t.league)).filter(g => g.start).map(g => [g.key, g]));
+          const games = [...byKey.values()].sort((a, b) => a.start - b.start);
           let rec = ((data.team || {}).recordSummary) || "", standing = ((data.team || {}).standingSummary) || "";
           // ESPN's one-line summary can be wrong (e.g. "1st in National Football Conference" for a #2 seed): use the standings.
           try {
@@ -470,9 +472,34 @@
           return `<div class="row next-season">🗓️ <span>Season's over. The next ${esc(LEAGUE[t.league].name)} season starts <strong>${esc(startDay)}</strong>.${firstLine ? `<br><span class="small">${firstLine}</span>` : ""}</span></div>`;
         })() : `<div class="row muted">No upcoming games scheduled right now.</div>`)}
         ${upcoming.length > 5 ? `<div class="more"><button class="btn link" data-full="${esc(key)}">${sc.full[key] ? "Show fewer" : `Show all ${upcoming.length} upcoming games`}</button></div>` : ""}
+        ${pastBlock(key, info.games.filter(g => g.state === "post").reverse(), opp, day)}
       </section>`;
     }).join("") + `<p class="small muted center" style="padding:6px 0 14px">Ticket prices are from ESPN's ticket partner and change often. Golf, racing and UFC events are on the Games tab.</p>`;
     box.querySelectorAll("[data-full]").forEach(b => b.onclick = () => { sc.full[b.dataset.full] = !sc.full[b.dataset.full]; paintSched(); });
+    box.querySelectorAll("[data-past]").forEach(b => b.onclick = () => {
+      const k = b.dataset.past, y = window.scrollY; sc.past = sc.past || {};
+      sc.past[k] = !sc.past[k]; paintSched(); window.scrollTo(0, y);
+    });
+  }
+  // This season's finished games under each team, newest first: folded behind a button.
+  function pastBlock(key, past, opp, day) {
+    if (!past.length) return "";
+    const sc = state.sched, open = !!(sc.past || {})[key], [, id] = key.split(":");
+    const btn = `<div class="more"><button class="btn link" data-past="${esc(key)}">${open ? "Hide past games" : `Show ${past.length} past game${past.length > 1 ? "s" : ""}`}</button></div>`;
+    if (!open) return btn;
+    const rows = past.map(g => {
+      const mine = g.home.id === id ? g.home : g.away, o = mine === g.home ? g.away : g.home;
+      const wl = g.postponed ? "" : mine.winner ? "W" : o.winner ? "L" : (+mine.score > +o.score ? "W" : +mine.score < +o.score ? "L" : "T");
+      return `<div class="row sched-row sched-past tap-game" data-game="${esc(g.key)}">
+          <div class="sched-main">
+            <div class="sched-date">${esc(day(g.start))} <span class="game-more">Stats ›</span></div>
+            <div class="sched-opp"><strong>${esc(opp(g))}</strong></div>
+          </div>
+          ${g.postponed ? `<span class="small muted">${esc(g.detail || "Postponed")}</span>`
+            : `<span class="tp-res ${wl === "W" ? "w" : wl === "L" ? "l" : ""}">${wl} ${esc(mine.score)}–${esc(o.score)}</span>`}
+        </div>`;
+    }).join("");
+    return `<div class="past-head small muted">Past games</div>${rows}${btn}`;
   }
 
   function paintStandings(box) {

@@ -151,6 +151,13 @@ function schedGames(data: any, teamId: string) {
     };
   });
 }
+// One list per game id, in date order (games without a date yet go last).
+export function mergeGames(...lists: any[][]) {
+  const byId = new Map<string, any>();
+  for (const l of lists) for (const g of l) byId.set(g.id, g);
+  const t = (g: any) => { const x = Date.parse(g.date); return Number.isFinite(x) ? x : Infinity; };
+  return [...byId.values()].sort((a, b) => t(a) - t(b));
+}
 // ESPN's "standingSummary" can be wrong (it called the 2nd-seeded Vikings "1st in National Football Conference"),
 // so pro teams get their place from the standings: order within the division, and their conference/league seed.
 const ord = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
@@ -202,7 +209,11 @@ async function teamPage(league: string, id: string) {
     });
     if (players.length) groups.push({ name: g.name, players });
   }
-  const games = sched ? schedGames(sched, id) : [];
+  // In the playoffs ESPN's schedule lists only playoff games: add the regular season so "Past games" is the whole season.
+  let reg: any = null;
+  if (sched && Number(sched?.season?.type ?? sched?.requestedSeason?.type) === 3)
+    reg = await espn(`${SITE}/${path}/teams/${id}/schedule?seasontype=2`).catch(() => null);
+  const games = mergeGames(reg ? schedGames(reg, id) : [], sched ? schedGames(sched, id) : []);
   const now = Date.now();
   const mineNews = (news?.articles ?? []).filter((a: any) => (a.categories ?? []).some((c: any) => c.type === "team" && String(c.teamId ?? c.team?.id ?? "") === id))
     .slice(0, 8).map((a: any) => ({ headline: a.headline, description: a.description ?? "", published: a.published, link: a.links?.web?.href ?? "", image: a.images?.[0]?.url ?? "" }));
@@ -216,8 +227,9 @@ async function teamPage(league: string, id: string) {
       coach: roster?.coach?.[0] ? `${roster.coach[0].firstName ?? ""} ${roster.coach[0].lastName ?? ""}`.trim() : "",
       link: (t.links ?? []).find((l: any) => (l.rel ?? []).includes("clubhouse"))?.href ?? "",
     },
-    recent: games.filter((g: any) => g.state === "post").slice(-6).reverse(),
-    upcoming: games.filter((g: any) => g.state !== "post" && Date.parse(g.date) > now - 6 * 3600e3).slice(0, 6),
+    // Whole season: the app shows 6 of each and a "Show all" button.
+    recent: games.filter((g: any) => g.state === "post").reverse(),
+    upcoming: games.filter((g: any) => g.state !== "post" && (!g.date || Date.parse(g.date) > now - 6 * 3600e3)),
     injuries, roster: groups, news: mineNews,
   };
 }

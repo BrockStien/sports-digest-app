@@ -688,3 +688,8 @@ button, a, input, select, textarea, label, summary, [role="button"] { touch-acti
 .browse-all > summary::after { content: " ›"; color: var(--muted); }
 .browse-all[open] > summary::after { content: " ⌄"; }
 .browse-all .picker { margin-top: 10px; }
+
+/* Schedule: this season's past games under each team */
+.past-head { padding: 10px 14px 2px; border-top: 1px solid var(--rule); text-transform: uppercase; letter-spacing: .06em; font-size: 11px; }
+.sched-past { align-items: center; }
+.sched-past .tp-res { margin-left: auto; }

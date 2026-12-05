@@ -78,6 +78,7 @@
     state.teamView = { league, id, from: again ? (state.teamView || {}).from : state.tab,
       y: again ? (state.teamView || {}).y : window.scrollY,
       pickem: state.tab === "team" ? !!(state.teamView || {}).pickem : fromPickem };   // from Pick'em: skip "Upcoming"
+    state.teamFull = {};   // "Show all" starts folded for each team
     state.tab = "team"; renderApp(); window.scrollTo(0, 0);
   }
   $app.addEventListener("click", e => {
@@ -123,13 +124,20 @@
     const fav = [t.name, t.short, t.abbr].some(n => n && favSet().has(n.toLowerCase()));
     const day = iso => new Intl.DateTimeFormat("en-US", { timeZone: s.timezone, weekday: "short", month: "short", day: "numeric" }).format(new Date(iso));
     const opp = g => `${g.home ? "vs" : "@"} ${g.opp.rank ? "#" + g.opp.rank + " " : ""}${esc(g.opp.name)}`;
-    const gameRow = g => `<div class="row tp-game">
+    const gameRow = g => `<div class="row tp-game tap-game" data-game="${esc(v.league)}:${esc(g.id)}">
         ${g.opp.logo ? `<img class="logo" src="${esc(g.opp.logo)}" alt="" loading="lazy">` : ""}
         <div class="tp-main"><div><strong>${opp(g)}</strong></div>
-          <div class="small muted">${esc(day(g.date))} · ${g.state === "in" ? `<span class="live">● ${esc(g.detail)}</span>` : g.state === "post" ? esc(g.detail || "Final") : esc(timeIn(new Date(g.date), s.timezone))}${g.tv ? " · " + esc(g.tv) : ""}</div></div>
+          <div class="small muted">${g.date ? esc(day(g.date)) : "Date TBD"} · ${!g.date ? "" : g.state === "in" ? `<span class="live">● ${esc(g.detail)}</span>` : g.state === "post" ? esc(g.detail || "Final") : esc(timeIn(new Date(g.date), s.timezone))}${g.tv ? " · " + esc(g.tv) : ""}</div></div>
         ${g.result ? `<span class="tp-res ${g.result === "W" ? "w" : g.result === "L" ? "l" : ""}">${g.result} ${esc(g.score)}</span>` : g.state === "in" ? `<span class="tp-res">${esc(g.score)}</span>`
           : g.tickets ? `<a class="pill ticket" href="${esc(g.tickets.link)}" target="_blank" rel="noopener">🎟 $${Math.round(g.tickets.price)}</a>` : ""}
       </div>`;
+    // 6 games, then "Show all" for the rest of the season.
+    const full = state.teamFull || (state.teamFull = {});
+    const gameList = (k, list, word) => {
+      const open = !!full[k], shown = open ? list : list.slice(0, 6);
+      return shown.map(gameRow).join("") + (list.length > 6
+        ? `<div class="more"><button type="button" class="btn link" data-tpfull="${k}">${open ? "Show fewer" : `Show all ${list.length} ${word} games`}</button></div>` : "");
+    };
     const injClass = st => /out|reserve/i.test(st) ? "out" : /doubt/i.test(st) ? "doubt" : "q";
     box.innerHTML = `
       <section class="tp-hero" style="--team:${esc(t.color || "var(--accent)")}">
@@ -142,14 +150,15 @@
         ${fav ? `<span class="small muted">★ One of your teams</span>` : `<button type="button" class="btn" id="tpFav">☆ Add to my teams</button>`}
         ${t.link ? `<a class="btn" href="${esc(t.link)}" target="_blank" rel="noopener">ESPN team page</a>` : ""}
       </div>
-      ${v.pickem ? "" : sec("upcoming", "Upcoming", d.upcoming.length, d.upcoming.length ? d.upcoming.map(gameRow).join("") : `<div class="row muted">No upcoming games scheduled.</div>`)}
-      ${sec("recent", "Recent results", d.recent.length, d.recent.length ? d.recent.map(gameRow).join("") : `<div class="row muted">No games yet this season.</div>`)}
+      ${v.pickem ? "" : sec("upcoming", "Upcoming", d.upcoming.length, d.upcoming.length ? gameList("upcoming", d.upcoming, "upcoming") : `<div class="row muted">No upcoming games scheduled.</div>`)}
+      ${sec("recent", "Past games", d.recent.length, d.recent.length ? gameList("recent", d.recent, "past") : `<div class="row muted">No games yet this season.</div>`)}
       ${sec("injuries", "Injuries", d.injuries.length, d.injuries.length ? d.injuries.map(p => `<div class="row tp-inj"><span>${playerLink(v.league, p.id ? { id: p.id, displayName: p.name } : null, p.name)} <span class="small muted">${esc(p.pos)}</span></span><span class="inj ${injClass(p.status)}">${esc(p.status)}</span></div>`).join("")
           : `<div class="row muted">No injuries reported.</div>`)}
       ${d.news.length ? sec("news", "News", d.news.length, d.news.map(n => `<a class="row tp-news" href="${esc(n.link)}" target="_blank" rel="noopener"><div><strong>${esc(n.headline)}</strong>${n.description ? `<div class="small muted">${esc(n.description.slice(0, 140))}</div>` : ""}</div></a>`).join("")) : ""}
       ${sec("roster", "Roster", d.roster.reduce((n, g) => n + g.players.length, 0), d.roster.length ? d.roster.map(g => `<details class="tp-roster" data-sec="pos:${esc(g.name)}" ${secOpen("pos:" + g.name) ? "open" : ""}><summary>${esc(g.name)} <span class="small muted">${g.players.length}</span></summary>
           ${g.players.map(p => `<div class="row tp-player"><span class="num">${esc(p.jersey || "")}</span><span class="nm">${playerLink(v.league, p.id ? { id: p.id, displayName: p.name } : null, p.name)}</span><span class="small muted">${esc(p.pos)}</span>${p.status ? `<span class="inj ${injClass(p.status)}">${esc(p.status)}</span>` : ""}</div>`).join("")}</details>`).join("")
           : `<div class="row muted">Roster not available.</div>`)}`;
+    box.querySelectorAll("[data-tpfull]").forEach(b => b.onclick = () => { full[b.dataset.tpfull] = !full[b.dataset.tpfull]; const y = window.scrollY; paintTeamPage(); window.scrollTo(0, y); });
     // Remember which sections are open or closed (this phone only).
     box.querySelectorAll("details[data-sec]").forEach(dt => dt.addEventListener("toggle", () => {
       const m = { ...(store.get("teamSecs") || {}) }; m[dt.dataset.sec] = dt.open; store.set("teamSecs", m);
