@@ -85,7 +85,7 @@
     const view = document.getElementById("view");
     if (state.chat.groupId) return renderGroup();
     stopLive();
-    view.innerHTML = `<header class="top brand-head"><div><div class="kicker">${BRAND}Your groups</div><h1>Chat</h1></div></header>
+    view.innerHTML = `<header class="top brand-head"><div><div class="kicker">Your groups</div><h1>Chat</h1></div></header>
       <div id="chatBody"><div class="empty">Loading…</div></div>`;
     await loadGroups();
     if (state.tab !== "chat" || state.chat.groupId) return;
@@ -169,7 +169,7 @@
     if (state.chat.thread === "pickem") return renderPickem(g);
     if (state.chat.thread) return renderThread(g);
     view.innerHTML = `
-      <header class="top"><div><button class="btn link back" id="back">‹ Chat</button><h1>${esc(g.name)}</h1></div>
+      <header class="top brand-head"><div><button class="btn link back" id="back">‹ Chat</button><h1>${esc(g.name)}</h1></div>
         <button class="icon-btn" id="gset" aria-label="Group settings">⋯</button></header>
       <div id="gsettings"></div>
       <button type="button" class="card pk-entry" id="openPickem"><span class="pk-trophy">🏆</span><span><b>Pick'em</b><span class="small muted">${pkContests(g.pickem).length > 1 ? esc(pkContests(g.pickem).map(c => `${PK_EMOJI[c]} ${PK_NAME[c]}`).join(" · ")) : "Pick winners for this week's games and see who's on top"}</span></span><span class="chev">›</span></button>
@@ -294,7 +294,7 @@
     const id = g.id, thread = state.chat.thread;
     const game = findGame(thread);
     view.innerHTML = `
-      <header class="top static"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button>
+      <header class="top static brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button>
         <h1 style="font-size:22px">${thread === "general" ? "General" : esc(threadLabel(thread, state.chat.threadTitle))}</h1></div></header>
       ${game ? `<div class="card scoreline" id="scoreline">${scoreLine(game)}</div>` : ""}
       <div id="msgs" class="msgs" aria-live="polite"><div class="empty">Loading…</div></div>
@@ -439,7 +439,7 @@
     const view = document.getElementById("view");
     state.tab = "chat";
     $app.querySelectorAll(".tabs button").forEach(b => b.dataset.tab === "chat" ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
-    view.innerHTML = `<header class="top"><div><div class="kicker">Group invite</div><h1>Join the group?</h1></div></header>
+    view.innerHTML = `<header class="top brand-head"><div><div class="kicker">Group invite</div><h1>Join the group?</h1></div></header>
       <form id="joinForm" class="card" style="padding:14px" novalidate>
         <label for="joinName" class="label">Your name in the group</label>
         <input id="joinName" type="text" maxlength="40" value="${esc(name)}" placeholder="First name">

@@ -69,7 +69,7 @@
   function renderNotConfigured() {
     $app.className = "no-tabs";
     $app.innerHTML = `<div class="signin">
-      <img class="brand" src="icons/icon-192.png" alt="">
+      <div class="signin-hero"><img src="icons/icon-512.png?v=2" alt=""><div class="wordmark">Sports Digest</div></div>
       <h1>Almost there</h1>
       <p>This app isn't connected to its database yet. Open <code>config.js</code> and paste in your
       Supabase project URL and anon public key (see the setup guide, step 3).</p></div>`;
@@ -80,8 +80,7 @@
     $app.className = "no-tabs";
     const up = mode === "signup";
     $app.innerHTML = `<div class="signin">
-      <img class="brand" src="icons/icon-192.png" alt="">
-      <div class="kicker">${esc(APP_NAME)}</div>
+      <div class="signin-hero"><img src="icons/icon-512.png?v=2" alt=""><div class="wordmark">Sports Digest</div><div class="tagline">Your teams. Every score. One place.</div></div>
       ${state.invite ? `<div class="notice invite-note">👋 ${state.invite.from ? esc(state.invite.from) + " invited you" : "You're invited"}${state.invite.favorite_teams.length ? `. These teams will be ready for you: <b>${esc(state.invite.favorite_teams.slice(0, 6).join(", "))}${state.invite.favorite_teams.length > 6 ? "…" : ""}</b>` : ""}${state.invite.note ? `<div class="small">“${esc(state.invite.note)}”</div>` : ""}</div>` : ""}
       <h1>${up ? "Create your account" : "Your teams, every morning"}</h1>
       <p class="muted">${up ? "Pick a password you'll use to sign in on any device."
@@ -155,7 +154,7 @@
   function renderSetPassword(user) {
     $app.className = "no-tabs";
     $app.innerHTML = `<div class="signin">
-      <img class="brand" src="icons/icon-192.png" alt="">
+      <div class="signin-hero"><img src="icons/icon-512.png?v=2" alt=""><div class="wordmark">Sports Digest</div></div>
       <h1>Choose a password</h1>
       <p class="muted">For <strong>${esc(user.email)}</strong>. You'll use it to sign in on your phone and computer.</p>
       <form id="setForm" class="field" novalidate>

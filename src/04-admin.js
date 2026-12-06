@@ -52,7 +52,7 @@
   function renderAdmin() {
     const a = state.admin;
     document.getElementById("view").innerHTML = `
-      <header class="top">
+      <header class="top brand-head">
         <div><div class="kicker">Only you can see this</div><h1>Admin</h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
       </header>

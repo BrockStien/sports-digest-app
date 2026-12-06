@@ -107,7 +107,7 @@
     const overall = pk.contest === "all" && contests.length > 1;   // every Pick'em added together
     if (!overall && !contests.includes(pk.contest)) { pk.contest = contests[0] || ""; pk.at = 0; }
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button></div>
+      <header class="top sticky-top brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
       <h1 class="pk-title">${pk.setup || !pk.contest ? "🏆 Pick'em settings" : overall ? "🏅 Overall leaderboard" : "🏆 " + esc(pkTitle(pk.contest))}</h1>
       ${contests.length > 1 ? `<div class="pk-contests" role="group" aria-label="Which Pick'em">${contests.map(c => `<button type="button" data-contest="${c}" aria-pressed="${!pk.setup && c === pk.contest}">${PK_EMOJI[c] || "🏆"} ${esc(PK_NAME[c] || c)}${(state.pkSum[g.id] || {}).by && state.pkSum[g.id].by[c] ? ` <span class="pk-count">${state.pkSum[g.id].by[c]}</span>` : ""}</button>`).join("")}

@@ -124,8 +124,6 @@
     refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
   };
 
-  // Small logo in front of the label above each main tab's title.
-  const BRAND = '<img class="brand-mark" src="icons/icon-192.png?v=2" alt="" aria-hidden="true">';
   async function fetchJSON(url) {
     const r = await fetch(url, { headers: { Accept: "application/json" } });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -429,7 +427,7 @@
   function renderNotConfigured() {
     $app.className = "no-tabs";
     $app.innerHTML = `<div class="signin">
-      <img class="brand" src="icons/icon-192.png" alt="">
+      <div class="signin-hero"><img src="icons/icon-512.png?v=2" alt=""><div class="wordmark">Sports Digest</div></div>
       <h1>Almost there</h1>
       <p>This app isn't connected to its database yet. Open <code>config.js</code> and paste in your
       Supabase project URL and anon public key (see the setup guide, step 3).</p></div>`;
@@ -440,8 +438,7 @@
     $app.className = "no-tabs";
     const up = mode === "signup";
     $app.innerHTML = `<div class="signin">
-      <img class="brand" src="icons/icon-192.png" alt="">
-      <div class="kicker">${esc(APP_NAME)}</div>
+      <div class="signin-hero"><img src="icons/icon-512.png?v=2" alt=""><div class="wordmark">Sports Digest</div><div class="tagline">Your teams. Every score. One place.</div></div>
       ${state.invite ? `<div class="notice invite-note">👋 ${state.invite.from ? esc(state.invite.from) + " invited you" : "You're invited"}${state.invite.favorite_teams.length ? `. These teams will be ready for you: <b>${esc(state.invite.favorite_teams.slice(0, 6).join(", "))}${state.invite.favorite_teams.length > 6 ? "…" : ""}</b>` : ""}${state.invite.note ? `<div class="small">“${esc(state.invite.note)}”</div>` : ""}</div>` : ""}
       <h1>${up ? "Create your account" : "Your teams, every morning"}</h1>
       <p class="muted">${up ? "Pick a password you'll use to sign in on any device."
@@ -515,7 +512,7 @@
   function renderSetPassword(user) {
     $app.className = "no-tabs";
     $app.innerHTML = `<div class="signin">
-      <img class="brand" src="icons/icon-192.png" alt="">
+      <div class="signin-hero"><img src="icons/icon-512.png?v=2" alt=""><div class="wordmark">Sports Digest</div></div>
       <h1>Choose a password</h1>
       <p class="muted">For <strong>${esc(user.email)}</strong>. You'll use it to sign in on your phone and computer.</p>
       <form id="setForm" class="field" novalidate>
@@ -797,7 +794,7 @@
       <div class="mode-${mode}">
       <header class="top brand-head"><div>
         ${mode === "settings" ? `<button class="btn link back" type="button" id="toTeams">‹ My Teams</button><h1>Settings</h1>`
-          : `<div class="kicker">${BRAND}${first ? "Welcome" : "Your teams"}</div><h1>${first ? "Pick your teams" : "My Teams"}</h1>`}
+          : `<div class="kicker">${first ? "Welcome" : "Your teams"}</div><h1>${first ? "Pick your teams" : "My Teams"}</h1>`}
       </div>${mode === "teams" && !first ? `<button class="icon-btn" type="button" id="toSettings" aria-label="Settings">⚙︎</button>` : ""}</header>
       ${first ? `<p class="muted">Pick the leagues and teams you follow, then tap the button at the bottom. That's it: email, alerts and the rest start with good defaults, and you can change them any time in Settings.</p>` : ""}
 
@@ -1406,7 +1403,7 @@
   function renderAdmin() {
     const a = state.admin;
     document.getElementById("view").innerHTML = `
-      <header class="top">
+      <header class="top brand-head">
         <div><div class="kicker">Only you can see this</div><h1>Admin</h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
       </header>
@@ -1779,7 +1776,7 @@
   }
   function renderTeamPage() {
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top">
+      <header class="top sticky-top brand-head">
         <div><button class="btn link back" type="button" id="teamBack">‹ Back</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
       </header>
@@ -1892,7 +1889,7 @@
   function renderGamePage() {
     clearInterval(gameTimer);
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top"><div><button class="btn link back" type="button" id="gameBack">‹ Back</button></div>
+      <header class="top sticky-top brand-head"><div><button class="btn link back" type="button" id="gameBack">‹ Back</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
       <div id="gamePage"><div class="empty">Loading game…</div></div>`;
     document.getElementById("gameBack").onclick = () => { clearInterval(gameTimer); state.tab = state.gameView.from || "today"; renderApp(); restoreScroll(state.gameView.y); };
@@ -2051,7 +2048,7 @@
   function renderPlayerPage() {
     const v = state.playerView;
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top">
+      <header class="top sticky-top brand-head">
         <div><button class="btn link back" type="button" id="playerBack">‹ ${esc((v.fromTitle || "Back").trim().slice(0, 32))}</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
       </header>
@@ -2229,7 +2226,7 @@
     const overall = pk.contest === "all" && contests.length > 1;   // every Pick'em added together
     if (!overall && !contests.includes(pk.contest)) { pk.contest = contests[0] || ""; pk.at = 0; }
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button></div>
+      <header class="top sticky-top brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
       <h1 class="pk-title">${pk.setup || !pk.contest ? "🏆 Pick'em settings" : overall ? "🏅 Overall leaderboard" : "🏆 " + esc(pkTitle(pk.contest))}</h1>
       ${contests.length > 1 ? `<div class="pk-contests" role="group" aria-label="Which Pick'em">${contests.map(c => `<button type="button" data-contest="${c}" aria-pressed="${!pk.setup && c === pk.contest}">${PK_EMOJI[c] || "🏆"} ${esc(PK_NAME[c] || c)}${(state.pkSum[g.id] || {}).by && state.pkSum[g.id].by[c] ? ` <span class="pk-count">${state.pkSum[g.id].by[c]}</span>` : ""}</button>`).join("")}
@@ -2686,7 +2683,7 @@
     document.getElementById("view").innerHTML = `
       <div class="sticky-head can-compact brand-head">
       <header class="top static">
-        <div><div class="kicker">${BRAND}${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1><span class="l-long">${esc(longDate(s.timezone, state.day))}</span><span class="l-short" aria-hidden="true">${esc(longDate(s.timezone, state.day).replace(/^(\w{3})\w*/, "$1"))}</span></h1></div>
+        <div><div class="kicker">${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1><span class="l-long">${esc(longDate(s.timezone, state.day))}</span><span class="l-short" aria-hidden="true">${esc(longDate(s.timezone, state.day).replace(/^(\w{3})\w*/, "$1"))}</span></h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh scores">${ICON.refresh}</button>
       </header>
       <div class="seg wide" role="group" aria-label="Which day">
@@ -2843,7 +2840,7 @@
     if (!hasFavs) state.newsMine = false;
     document.getElementById("view").innerHTML = `
       <header class="top brand-head">
-        <div><div class="kicker">${BRAND}${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1>News</h1></div>
+        <div><div class="kicker">${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1>News</h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh news">${ICON.refresh}</button>
       </header>
       <div class="bar">
@@ -3038,7 +3035,7 @@
     document.getElementById("view").innerHTML = `
       <div class="sticky-head can-compact sched-head brand-head" data-ch="59">
       <header class="top static">
-        <div><div class="kicker">${BRAND}My teams</div><h1>${sc.view === "standings" ? "Standings" : "Schedule"}</h1></div>
+        <div><div class="kicker">My teams</div><h1>${sc.view === "standings" ? "Standings" : "Schedule"}</h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
       </header>
       <div class="seg wide" role="group" aria-label="Schedule or standings">
@@ -3455,7 +3452,7 @@
     const view = document.getElementById("view");
     if (state.chat.groupId) return renderGroup();
     stopLive();
-    view.innerHTML = `<header class="top brand-head"><div><div class="kicker">${BRAND}Your groups</div><h1>Chat</h1></div></header>
+    view.innerHTML = `<header class="top brand-head"><div><div class="kicker">Your groups</div><h1>Chat</h1></div></header>
       <div id="chatBody"><div class="empty">Loading…</div></div>`;
     await loadGroups();
     if (state.tab !== "chat" || state.chat.groupId) return;
@@ -3539,7 +3536,7 @@
     if (state.chat.thread === "pickem") return renderPickem(g);
     if (state.chat.thread) return renderThread(g);
     view.innerHTML = `
-      <header class="top"><div><button class="btn link back" id="back">‹ Chat</button><h1>${esc(g.name)}</h1></div>
+      <header class="top brand-head"><div><button class="btn link back" id="back">‹ Chat</button><h1>${esc(g.name)}</h1></div>
         <button class="icon-btn" id="gset" aria-label="Group settings">⋯</button></header>
       <div id="gsettings"></div>
       <button type="button" class="card pk-entry" id="openPickem"><span class="pk-trophy">🏆</span><span><b>Pick'em</b><span class="small muted">${pkContests(g.pickem).length > 1 ? esc(pkContests(g.pickem).map(c => `${PK_EMOJI[c]} ${PK_NAME[c]}`).join(" · ")) : "Pick winners for this week's games and see who's on top"}</span></span><span class="chev">›</span></button>
@@ -3664,7 +3661,7 @@
     const id = g.id, thread = state.chat.thread;
     const game = findGame(thread);
     view.innerHTML = `
-      <header class="top static"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button>
+      <header class="top static brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button>
         <h1 style="font-size:22px">${thread === "general" ? "General" : esc(threadLabel(thread, state.chat.threadTitle))}</h1></div></header>
       ${game ? `<div class="card scoreline" id="scoreline">${scoreLine(game)}</div>` : ""}
       <div id="msgs" class="msgs" aria-live="polite"><div class="empty">Loading…</div></div>
@@ -3809,7 +3806,7 @@
     const view = document.getElementById("view");
     state.tab = "chat";
     $app.querySelectorAll(".tabs button").forEach(b => b.dataset.tab === "chat" ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
-    view.innerHTML = `<header class="top"><div><div class="kicker">Group invite</div><h1>Join the group?</h1></div></header>
+    view.innerHTML = `<header class="top brand-head"><div><div class="kicker">Group invite</div><h1>Join the group?</h1></div></header>
       <form id="joinForm" class="card" style="padding:14px" novalidate>
         <label for="joinName" class="label">Your name in the group</label>
         <input id="joinName" type="text" maxlength="40" value="${esc(name)}" placeholder="First name">

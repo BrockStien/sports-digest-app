@@ -99,7 +99,7 @@
   }
   function renderTeamPage() {
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top">
+      <header class="top sticky-top brand-head">
         <div><button class="btn link back" type="button" id="teamBack">‹ Back</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
       </header>
@@ -212,7 +212,7 @@
   function renderGamePage() {
     clearInterval(gameTimer);
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top"><div><button class="btn link back" type="button" id="gameBack">‹ Back</button></div>
+      <header class="top sticky-top brand-head"><div><button class="btn link back" type="button" id="gameBack">‹ Back</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
       <div id="gamePage"><div class="empty">Loading game…</div></div>`;
     document.getElementById("gameBack").onclick = () => { clearInterval(gameTimer); state.tab = state.gameView.from || "today"; renderApp(); restoreScroll(state.gameView.y); };

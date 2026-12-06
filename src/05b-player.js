@@ -43,7 +43,7 @@
   function renderPlayerPage() {
     const v = state.playerView;
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top">
+      <header class="top sticky-top brand-head">
         <div><button class="btn link back" type="button" id="playerBack">‹ ${esc((v.fromTitle || "Back").trim().slice(0, 32))}</button></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
       </header>
