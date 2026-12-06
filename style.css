@@ -777,3 +777,21 @@ body.hdr-hide #view .brand-head { box-shadow: none; }
 @keyframes sheetup { from { transform: translateY(100%); } to { transform: none; } }
 @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { #newGroupSheet .ng-sheet, #newGroupSheet .ng-bg { animation: none; } }
+
+/* Group chat header: 🏆 Pick'em and ⋯ group info at the top right; game threads as chips */
+#view .brand-head .head-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+.pk-head { position: relative; font-size: 18px; }
+.pk-badge { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; border-radius: 9px; background: var(--brand-yellow); color: var(--brand);
+  font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; padding: 0 4px; box-sizing: border-box; }
+.pill-btn { border: 0; border-radius: 999px; background: rgba(255,255,255,.12); color: #fff; font: inherit; font-size: 14px; font-weight: 600; padding: 9px 14px; cursor: pointer; white-space: nowrap; }
+.thread-chips { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 12px; margin-top: 4px; scrollbar-width: none; }
+.thread-chips::-webkit-scrollbar { display: none; }
+.thread-chips button { flex: none; border: 1px solid var(--rule); background: var(--card); color: var(--ink); border-radius: 999px; padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.thread-chips button[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; }
+.thread-chips .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--brand-blue); margin-left: 6px; vertical-align: 1px; }
+#groupInfo .ng-bg { position: fixed; inset: 0; background: rgba(10, 20, 38, .45); z-index: 60; animation: fadein .18s ease; }
+#groupInfo .info-sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 640px; margin: 0 auto; max-height: 85vh; overflow-y: auto; background: var(--bg);
+  border-radius: 18px 18px 0 0; padding: 14px 16px calc(24px + env(safe-area-inset-bottom)); z-index: 61; box-shadow: 0 -6px 30px rgba(0,0,0,.2); animation: sheetup .22s ease; }
+#groupInfo .info-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+#groupInfo h2 { margin: 0; font-size: 20px; }
+@media (prefers-reduced-motion: reduce) { #groupInfo .info-sheet, #groupInfo .ng-bg { animation: none; } }

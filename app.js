@@ -563,7 +563,7 @@
   $app.addEventListener("click", e => { if (e.target.closest("[data-addfavs]")) { e.preventDefault(); goAddFavs(); } });
 
   function renderApp() {
-    closeNewGroupSheet();
+    closeNewGroupSheet(); closeGroupInfo();
     showHeader();
     $app.className = "";
     const first = !state.sub;
@@ -2227,8 +2227,9 @@
     const overall = pk.contest === "all" && contests.length > 1;   // every Pick'em added together
     if (!overall && !contests.includes(pk.contest)) { pk.contest = contests[0] || ""; pk.at = 0; }
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button></div>
-        <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
+      <header class="top sticky-top brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : "Chat"}</button></div>
+        <div class="head-actions"><button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
+          <button type="button" class="pill-btn" id="toChat">💬 ${esc(g.name.length > 14 ? "Chat" : g.name)}</button></div></header>
       <h1 class="pk-title">${pk.setup || !pk.contest ? "🏆 Pick'em settings" : overall ? "🏅 Overall leaderboard" : "🏆 " + esc(pkTitle(pk.contest))}</h1>
       ${contests.length > 1 ? `<div class="pk-contests" role="group" aria-label="Which Pick'em">${contests.map(c => `<button type="button" data-contest="${c}" aria-pressed="${!pk.setup && c === pk.contest}">${PK_EMOJI[c] || "🏆"} ${esc(PK_NAME[c] || c)}${(state.pkSum[g.id] || {}).by && state.pkSum[g.id].by[c] ? ` <span class="pk-count">${state.pkSum[g.id].by[c]}</span>` : ""}</button>`).join("")}
         <button type="button" data-contest="all" aria-pressed="${!pk.setup && overall}">🏅 Overall</button></div>` : ""}
@@ -2237,10 +2238,11 @@
       </div>`}
       <div id="pk"><div class="empty">Loading…</div></div>`;
     document.getElementById("back").onclick = () => {
-      if (state.chatFrom) {   // came from the Pick'em button on the Games tab: go back there
+      if (state.chatFrom) {   // came from the Pick'em button on the Games tab, or from a chat: go back there
         backToFrom();
-      } else openGroup(g.id);
+      } else { state.chat.groupId = null; state.chat.thread = null; renderChat(); }   // the list of groups
     };
+    document.getElementById("toChat").onclick = () => openGroup(g.id, "general");
     document.querySelectorAll("[data-contest]").forEach(b => b.onclick = () => {
       if (b.dataset.contest === pk.contest && !pk.setup) return;
       Object.assign(pk, { contest: b.dataset.contest, setup: false, at: 0, tbDraft: null, calOff: 0, cal: null, seasonOff: 0, games: [], weekly: {}, picks: [], board: [], tiebreaks: [] });
@@ -3372,6 +3374,8 @@
   // Private groups with a General chat and a thread per game. Messages arrive live
   // (Supabase Realtime), with a quiet refresh every few seconds as a backup.
   const chatReady = () => state.chat.ok !== false && !!state.user;
+  // Yellow count on the 🏆 button: picks still to make in this group this week.
+  const pkBadge = g => { const n = ((state.pkSum || {})[g.id] || {}).toPick || 0; return n ? `<span class="pk-badge">${n > 99 ? "99+" : n}</span>` : ""; };
   const nameOf = (uid) => (state.chat.members.find(m => m.user_id === uid) || {}).display_name || "Former member";
   const me = () => state.user && state.user.id;
 
@@ -3450,6 +3454,7 @@
 
   // ---- Chat tab: list of groups
   async function renderChat() {
+    closeGroupInfo();
     const view = document.getElementById("view");
     if (state.chat.groupId) return renderGroup();
     stopLive();
@@ -3563,37 +3568,54 @@
     const g = (state.chat.groups || []).find(x => x.id === id);
     if (!g) { state.chat.groupId = null; toast("You're not in that group anymore."); return renderChat(); }
     if (state.chat.thread === "pickem") return renderPickem(g);
-    if (state.chat.thread) return renderThread(g);
-    view.innerHTML = `
-      <header class="top brand-head"><div><button class="btn link back" id="back">‹ Chat</button><h1>${esc(g.name)}</h1></div>
-        <button class="icon-btn" id="gset" aria-label="Group settings">⋯</button></header>
-      <div id="gsettings"></div>
-      <button type="button" class="card pk-entry" id="openPickem"><span class="pk-trophy">🏆</span><span><b>Pick'em</b><span class="small muted">${pkContests(g.pickem).length > 1 ? esc(pkContests(g.pickem).map(c => `${PK_EMOJI[c]} ${PK_NAME[c]}`).join(" · ")) : "Pick winners for this week's games and see who's on top"}</span></span><span class="chev">›</span></button>
-      <div id="threads"><div class="empty">Loading…</div></div>
-      <p class="hint">Start a game thread with 💬 Discuss on any game in the Games tab.</p>`;
-    document.getElementById("back").onclick = () => { state.chat.groupId = null; renderChat(); };
-    document.getElementById("openPickem").onclick = () => openGroup(id, "pickem");
-    document.getElementById("gset").onclick = () => { state.chat.showSettings = !state.chat.showSettings; paintSettings(g); };
-    await loadMembers(id);
+    if (!state.chat.thread) state.chat.thread = "general";   // a group opens straight into its chat
+    return renderThread(g);
+  }
+
+  // Game threads as chips under the header: General + threads with a message in the last 7 days.
+  async function paintThreadChips(g) {
+    const box = document.getElementById("threadChips");
+    if (!box) return;
+    const { data } = await sb.from("messages").select("thread, thread_title, user_id, created_at")
+      .eq("group_id", g.id).order("created_at", { ascending: false }).limit(300);
+    if (!document.getElementById("threadChips") || state.chat.groupId !== g.id) return;
+    const cur = state.chat.thread, weekAgo = Date.now() - 7 * 864e5, unreadSince = new Date(g.my.last_read_at);
+    const byThread = new Map([["general", null]]);
+    for (const m of data || []) if (!byThread.has(m.thread) && (m.thread === cur || new Date(m.created_at) > weekAgo)) byThread.set(m.thread, m);
+    if (cur !== "general" && !byThread.has(cur)) byThread.set(cur, { thread_title: state.chat.threadTitle });
+    if (byThread.size < 2) { box.innerHTML = ""; box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    box.innerHTML = [...byThread.entries()].map(([t, m]) => {
+      const unread = m && m.user_id && m.user_id !== me() && t !== cur && new Date(m.created_at) > unreadSince;
+      return `<button type="button" data-thread="${esc(t)}" data-title="${esc(m ? m.thread_title || "" : "")}" aria-pressed="${t === cur}">${t === "general" ? "💬 General" : "🏟 " + esc(threadLabel(t, m && m.thread_title))}${unread ? '<span class="dot" aria-label="New messages"></span>' : ""}</button>`;
+    }).join("");
+    box.querySelectorAll("[data-thread]").forEach(b => b.onclick = () => {
+      if (b.dataset.thread === state.chat.thread) return;
+      const from = state.chatFrom;
+      openGroup(g.id, b.dataset.thread, b.dataset.title, from);
+    });
+  }
+
+  // Group info (invite link, alerts, people, leave): a sheet from the ⋯ button.
+  function closeGroupInfo() {
+    const el = document.getElementById("groupInfo");
+    if (el) el.remove();
+    state.chat.showSettings = false;
+    document.removeEventListener("keydown", infoKeys);
+  }
+  function infoKeys(e) { if (e.key === "Escape") closeGroupInfo(); }
+  async function openGroupInfo(g) {
+    closeGroupInfo();
+    if (!state.chat.members.length) await loadMembers(g.id);
+    document.body.insertAdjacentHTML("beforeend", `<div id="groupInfo">
+      <div class="ng-bg" data-close></div>
+      <div class="info-sheet" role="dialog" aria-modal="true" aria-label="Group info">
+        <div class="info-top"><h2>${esc(g.name)}</h2><button type="button" class="btn link" data-close>Done</button></div>
+        <div id="gsettings"></div></div></div>`);
+    document.querySelectorAll("#groupInfo [data-close]").forEach(b => b.onclick = closeGroupInfo);
+    document.addEventListener("keydown", infoKeys);
+    state.chat.showSettings = true;
     paintSettings(g);
-    const paintThreads = async () => {
-      const { data } = await sb.from("messages").select("thread, thread_title, body, deleted, user_id, created_at, app")
-        .eq("group_id", id).order("created_at", { ascending: false }).limit(300);
-      const box = document.getElementById("threads");
-      if (!box || state.chat.groupId !== id || state.chat.thread) return;
-      const byThread = new Map([["general", null]]);
-      for (const m of data || []) if (!byThread.get(m.thread)) byThread.set(m.thread, m);
-      const unreadSince = new Date(g.my.last_read_at);
-      box.innerHTML = `<section class="card">${[...byThread.entries()].map(([t, m]) => `
-        <button type="button" class="grouprow" data-thread="${esc(t)}" data-title="${esc(m ? m.thread_title : "")}">
-          <div class="gr-main"><div class="gr-name">${m && m.user_id !== me() && new Date(m.created_at) > unreadSince ? '<span class="dot"></span>' : ""}${t === "general" ? "💬 General" : "🏟 " + esc(threadLabel(t, m && m.thread_title))}</div>
-            <div class="gr-last">${m ? (m.deleted ? "<em>Message deleted</em>" : esc((m.app ? "🏆 Pick'em" : nameOf(m.user_id)) + ": " + (m.app && m.app.body ? m.app.body : m.body))) : "Say hi to the group"}</div></div>
-          <div class="gr-time">${m ? esc(chatTime(m.created_at)) : ""}</div>
-        </button>`).join("")}</section>`;
-      box.querySelectorAll("[data-thread]").forEach(b => b.onclick = () => openGroup(id, b.dataset.thread, b.dataset.title));
-    };
-    await paintThreads();
-    startLive(id, paintThreads);
   }
 
   function paintSettings(g) {
@@ -3690,8 +3712,12 @@
     const id = g.id, thread = state.chat.thread;
     const game = findGame(thread);
     view.innerHTML = `
-      <header class="top static brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button>
-        <h1 style="font-size:22px">${thread === "general" ? "General" : esc(threadLabel(thread, state.chat.threadTitle))}</h1></div></header>
+      <header class="top static brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : "Chat"}</button>
+        <h1 style="font-size:22px">${esc(g.name)}</h1></div>
+        <div class="head-actions">
+          <button type="button" class="icon-btn pk-head" id="openPickem" aria-label="Pick'em">🏆${pkBadge(g)}</button>
+          <button type="button" class="icon-btn" id="gset" aria-label="Group info">⋯</button></div></header>
+      <div class="thread-chips hidden" id="threadChips"></div>
       ${game ? `<div class="card scoreline" id="scoreline">${scoreLine(game)}</div>` : ""}
       <div id="msgs" class="msgs" aria-live="polite"><div class="empty">Loading…</div></div>
       <form id="composer" class="composer" novalidate>
@@ -3701,7 +3727,12 @@
           <button class="btn primary" id="sendMsg" aria-label="Send">Send</button>
         </div>
       </form>`;
-    document.getElementById("back").onclick = () => { if (state.chatFrom) return backToFrom(); state.chat.thread = null; renderGroup(); };
+    document.getElementById("back").onclick = () => {
+      if (state.chatFrom) return backToFrom();
+      state.chat.thread = null; state.chat.groupId = null; renderChat();
+    };
+    document.getElementById("openPickem").onclick = () => openGroup(id, "pickem", "", state.chatFrom);
+    document.getElementById("gset").onclick = () => openGroupInfo(g);
     let lastIds = "";
     const paint = async (scroll) => {
       const { data, error } = await sb.from("messages").select("id, user_id, body, deleted, created_at, app")
@@ -3790,8 +3821,10 @@
     };
     // Typing works right away; members and messages load next.
     await loadMembers(id);
+    if (state.chat.showSettings) openGroupInfo(g);   // a new group: show the invite link right away
     await paint(true);
-    startLive(id, async () => { await paint(false); const sl = document.getElementById("scoreline"); const gm = findGame(thread); if (sl && gm) sl.innerHTML = scoreLine(gm); });
+    paintThreadChips(g);
+    startLive(id, async () => { await paint(false); paintThreadChips(g); const sl = document.getElementById("scoreline"); const gm = findGame(thread); if (sl && gm) sl.innerHTML = scoreLine(gm); });
   }
 
   function findGame(key) {

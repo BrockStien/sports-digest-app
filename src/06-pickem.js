@@ -107,8 +107,9 @@
     const overall = pk.contest === "all" && contests.length > 1;   // every Pick'em added together
     if (!overall && !contests.includes(pk.contest)) { pk.contest = contests[0] || ""; pk.at = 0; }
     document.getElementById("view").innerHTML = `
-      <header class="top sticky-top brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : esc(g.name)}</button></div>
-        <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button></header>
+      <header class="top sticky-top brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : "Chat"}</button></div>
+        <div class="head-actions"><button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
+          <button type="button" class="pill-btn" id="toChat">💬 ${esc(g.name.length > 14 ? "Chat" : g.name)}</button></div></header>
       <h1 class="pk-title">${pk.setup || !pk.contest ? "🏆 Pick'em settings" : overall ? "🏅 Overall leaderboard" : "🏆 " + esc(pkTitle(pk.contest))}</h1>
       ${contests.length > 1 ? `<div class="pk-contests" role="group" aria-label="Which Pick'em">${contests.map(c => `<button type="button" data-contest="${c}" aria-pressed="${!pk.setup && c === pk.contest}">${PK_EMOJI[c] || "🏆"} ${esc(PK_NAME[c] || c)}${(state.pkSum[g.id] || {}).by && state.pkSum[g.id].by[c] ? ` <span class="pk-count">${state.pkSum[g.id].by[c]}</span>` : ""}</button>`).join("")}
         <button type="button" data-contest="all" aria-pressed="${!pk.setup && overall}">🏅 Overall</button></div>` : ""}
@@ -117,10 +118,11 @@
       </div>`}
       <div id="pk"><div class="empty">Loading…</div></div>`;
     document.getElementById("back").onclick = () => {
-      if (state.chatFrom) {   // came from the Pick'em button on the Games tab: go back there
+      if (state.chatFrom) {   // came from the Pick'em button on the Games tab, or from a chat: go back there
         backToFrom();
-      } else openGroup(g.id);
+      } else { state.chat.groupId = null; state.chat.thread = null; renderChat(); }   // the list of groups
     };
+    document.getElementById("toChat").onclick = () => openGroup(g.id, "general");
     document.querySelectorAll("[data-contest]").forEach(b => b.onclick = () => {
       if (b.dataset.contest === pk.contest && !pk.setup) return;
       Object.assign(pk, { contest: b.dataset.contest, setup: false, at: 0, tbDraft: null, calOff: 0, cal: null, seasonOff: 0, games: [], weekly: {}, picks: [], board: [], tiebreaks: [] });
