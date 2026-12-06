@@ -758,3 +758,22 @@ body.hdr-hide #view .brand-head { box-shadow: none; }
 .signin-hero img { width: 96px; height: 96px; border-radius: 22px; display: block; margin: 0 auto 14px; box-shadow: 0 0 0 3px rgba(255,255,255,.14); }
 .signin-hero .wordmark { color: #fff; font-size: 30px; font-weight: 900; font-style: italic; letter-spacing: -.02em; }
 .signin-hero .tagline { color: var(--brand-soft); font-size: 15px; margin-top: 6px; }
+
+/* Chat: "New group" sheet (opened by the + in the header) and the no-groups start */
+.invite-tip { text-align: center; color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+.empty-start { text-align: center; padding: 36px 20px 20px; color: var(--muted); }
+.empty-start .es-icon { font-size: 40px; }
+.empty-start .es-title { font-size: 17px; font-weight: 600; color: var(--ink); margin: 8px 0 6px; }
+.empty-start .btn { margin-top: 16px; }
+#newGroupSheet .ng-bg { position: fixed; inset: 0; background: rgba(10, 20, 38, .45); z-index: 60; animation: fadein .18s ease; }
+#newGroupSheet .ng-sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 640px; margin: 0 auto; background: var(--card); border-radius: 18px 18px 0 0;
+  padding: 10px 20px calc(24px + env(safe-area-inset-bottom)); z-index: 61; box-shadow: 0 -6px 30px rgba(0, 0, 0, .2); animation: sheetup .22s ease; }
+#newGroupSheet .ng-grab { width: 40px; height: 5px; border-radius: 3px; background: var(--rule); margin: 0 auto 14px; }
+#newGroupSheet h2 { margin: 0 0 4px; font-size: 20px; }
+#newGroupSheet p.muted { margin: 0 0 14px; font-size: 14px; }
+#newGroupSheet input { width: 100%; box-sizing: border-box; height: 48px; border: 1px solid var(--rule); border-radius: 12px; padding: 0 14px; font-size: 16px; background: var(--bg); color: var(--ink); }
+#newGroupSheet .ng-actions { display: flex; gap: 10px; margin-top: 14px; }
+#newGroupSheet .ng-actions .btn { flex: 1; }
+@keyframes sheetup { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #newGroupSheet .ng-sheet, #newGroupSheet .ng-bg { animation: none; } }

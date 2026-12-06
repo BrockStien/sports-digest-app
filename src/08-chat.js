@@ -85,7 +85,8 @@
     const view = document.getElementById("view");
     if (state.chat.groupId) return renderGroup();
     stopLive();
-    view.innerHTML = `<header class="top brand-head"><div><div class="kicker">Your groups</div><h1>Chat</h1></div></header>
+    view.innerHTML = `<header class="top brand-head"><div><div class="kicker">Your groups</div><h1>Chat</h1></div>
+      <button type="button" class="icon-btn" data-newgroup aria-label="New group"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></header>
       <div id="chatBody"><div class="empty">Loading…</div></div>`;
     await loadGroups();
     if (state.tab !== "chat" || state.chat.groupId) return;
@@ -103,22 +104,49 @@
             <div class="gr-last">${g.last ? (g.last.deleted ? "<em>Message deleted</em>" : esc(g.last.app && g.last.app.body ? "🏆 " + g.last.app.body : (g.last.thread_title ? g.last.thread_title + ": " : "") + g.last.body)) : "No messages yet"}</div></div>
           <div class="gr-time">${g.last ? esc(chatTime(g.last.created_at)) : ""}</div>
         </button>`).join("")}</section>`
-        : `<div class="empty">Chat with friends about your games.<br>Make a group and share the invite link.</div>`}
-      <form id="newGroup" class="card" style="padding:14px" novalidate>
-        <label for="groupName" class="label">New group</label>
-        <div style="display:flex;gap:8px"><input id="groupName" type="text" maxlength="40" placeholder="e.g. Brock's crew">
-        <button class="btn primary" style="height:46px">Create</button></div>
-        <p class="error hidden" id="groupErr"></p>
-        <p class="hint">Got an invite link? Just open it on this phone.</p>
-      </form>`;
+        : `<div class="empty-start"><div class="es-icon" aria-hidden="true">💬</div><div class="es-title">No groups yet</div>
+            <div>Chat and run a Pick'em with friends.</div>
+            <button type="button" class="btn primary" data-newgroup>＋ New group</button></div>`}
+      <p class="invite-tip">Got an invite link? Just open it on this phone.</p>`;
     body.querySelectorAll("[data-group]").forEach(b => b.onclick = () => openGroup(b.dataset.group));
-    document.getElementById("newGroup").onsubmit = async ev => {
+    view.querySelectorAll("[data-newgroup]").forEach(b => b.onclick = openNewGroupSheet);
+  }
+
+  // "New group": a sheet that slides up from the bottom (opened by the + in the Chat header).
+  function closeNewGroupSheet() {
+    const el = document.getElementById("newGroupSheet");
+    if (el) el.remove();
+    document.removeEventListener("keydown", sheetKeys);
+  }
+  function sheetKeys(e) { if (e.key === "Escape") closeNewGroupSheet(); }
+  function openNewGroupSheet() {
+    closeNewGroupSheet();
+    document.body.insertAdjacentHTML("beforeend", `<div id="newGroupSheet">
+      <div class="ng-bg" data-close></div>
+      <form class="ng-sheet" role="dialog" aria-modal="true" aria-labelledby="ngTitle" novalidate>
+        <div class="ng-grab" aria-hidden="true"></div>
+        <h2 id="ngTitle">New group</h2>
+        <p class="muted">Name it, then share the invite link with friends.</p>
+        <input id="groupName" type="text" maxlength="40" placeholder="e.g. Brock's crew" autocomplete="off" enterkeyhint="done">
+        <p class="error hidden" id="groupErr"></p>
+        <div class="ng-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="groupCreate">Create</button></div>
+      </form></div>`);
+    const root = document.getElementById("newGroupSheet");
+    root.querySelectorAll("[data-close]").forEach(b => b.onclick = closeNewGroupSheet);
+    document.addEventListener("keydown", sheetKeys);
+    const input = document.getElementById("groupName");
+    setTimeout(() => input.focus(), 50);
+    input.oninput = () => document.getElementById("groupErr").classList.add("hidden");
+    root.querySelector("form").onsubmit = async ev => {
       ev.preventDefault();
-      const name = document.getElementById("groupName").value.trim();
+      const name = input.value.trim();
       const err = document.getElementById("groupErr");
       if (!name) { err.textContent = "Give your group a name."; err.classList.remove("hidden"); return; }
+      const btn = document.getElementById("groupCreate");
+      btn.disabled = true;
       const { data, error } = await sb.from("groups").insert({ name, created_by: me() }).select().single();
-      if (error) { err.textContent = error.message; err.classList.remove("hidden"); return; }
+      if (error) { btn.disabled = false; err.textContent = error.message; err.classList.remove("hidden"); return; }
+      closeNewGroupSheet();
       await loadGroups();
       state.chat.showSettings = true;     // show the invite link right away
       openGroup(data.id);

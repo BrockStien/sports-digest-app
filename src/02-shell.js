@@ -205,6 +205,7 @@
   $app.addEventListener("click", e => { if (e.target.closest("[data-addfavs]")) { e.preventDefault(); goAddFavs(); } });
 
   function renderApp() {
+    closeNewGroupSheet();
     showHeader();
     $app.className = "";
     const first = !state.sub;
