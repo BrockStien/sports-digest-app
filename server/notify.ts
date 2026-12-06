@@ -506,7 +506,7 @@ export function playerAlerts(g: Game, prev: GameState | undefined, next: GameSta
     const res = team.score > opp.score ? "win over" : team.score < opp.score ? "loss to" : "tie with";
     const last = p.name.split(" ").slice(1).join(" ") || p.name;
     out.push({ kind: "player", pid: p.id, game: g, tag: `pl-${g.key}-${p.id}`, title: `⭐ ${last} had a big game`,
-      body: `${line[0].toUpperCase()}${line.slice(1)} in the ${team.name}' ${team.score}–${opp.score} ${res} ${opp.full || opp.name}`.replace(/s' /, "s' ").replace(/([^s])' /, "$1's ") });
+      body: `${line[0].toUpperCase()}${line.slice(1)} in the ${team.name}' ${Math.max(team.score, opp.score)}–${Math.min(team.score, opp.score)} ${res} ${opp.full || opp.name}`.replace(/s' /, "s' ").replace(/([^s])' /, "$1's ") });
   }
   return out;
 }

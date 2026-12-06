@@ -47,6 +47,7 @@
     headlines_per_league: 3, favorites_only_headlines: true, calendar_links: "all",
     calendar_attachment: true, reminder_minutes: 30, ticket_links: "favorites",
     theme: "system", email_style: "detailed", email_frequency: "daily",
+    favorite_players: [],   // players followed on any team (saved right away when you tap ☆)
   };
   const PUSH_ON = !!(CFG.VAPID_PUBLIC_KEY && CFG.VAPID_PUBLIC_KEY.length > 40);
   const NOTIFY_DEFAULTS = {
@@ -834,6 +835,7 @@
         </details>
         <p class="hint" id="teamHint">${first ? "Search for any team or athlete. Picking one from a sport you haven't checked turns that sport on." : "Favorites save as soon as you add or remove them. Picking one from a sport you haven't checked turns that sport on."}</p>
       </div>
+      ${first ? "" : `<section class="card players-card" id="playersCard">${playersCardBody()}</section>`}
       ${first ? "" : `<button type="button" class="card set-link" id="openSettings"><span class="sg-icon">⚙︎</span><span class="sg-t"><b>Settings</b><span class="small muted">Email, alerts, calendar, phone & widget, appearance, account</span></span><span class="chev">›</span></button>`}
       </div>
 
@@ -908,6 +910,7 @@
     ["active", "calendar_attachment", "favorites_only_headlines"].forEach(id => view.querySelector("#" + id).onchange = e => d[id] = e.target.checked);
     ["reminder_minutes", "headlines_per_league"].forEach(id => view.querySelector("#" + id).oninput = e => d[id] = e.target.value);
     if (PUSH_ON) wireNotify(view, d);
+    wirePlayers();
 
     paintChips();
     paintPicker();
@@ -1181,6 +1184,52 @@
   const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+  // ---- Players you follow (any team): list, and a search box (ESPN's player search).
+  function playersCardBody() {
+    const list = myPlayers();
+    return `<div class="card-head"><span>⭐ Players you follow</span><span class="small muted">${list.length || ""}</span></div>
+      ${list.map(p => `<div class="row pf-row"><div class="pf-t">${playerLink(p.league, { id: p.id, displayName: p.name }, p.name)}
+          <div class="small muted">${esc([p.team, (LEAGUE[p.league] || {}).name].filter(Boolean).join(" · "))}</div></div>${followBtn(p.league, p.id, p.name, p.team_id, p.team)}</div>`).join("")}
+      <div class="row pf-search"><input type="search" id="plSearch" placeholder="Find a player, e.g. Kaprizov" autocomplete="off" aria-label="Find a player"></div>
+      <div id="plResults"></div>
+      <p class="hint pf-hint">${list.length ? "You'll get an alert after each big game." : "Follow players on any team and get an alert after their big games."} You can also tap ☆ on a team's roster or a player's page.</p>`;
+  }
+  // ESPN's search: league from the result's league slug, player id from its uid ("s:70~l:90~a:3942335").
+  const slugToLeague = slug => Object.keys(LEAGUE).find(k => !isPeople(k) && LEAGUE[k].path && LEAGUE[k].path.split("/").pop() === slug);
+  function wirePlayers() {
+    const box = document.getElementById("playersCard");
+    if (!box) return;
+    const inp = box.querySelector("#plSearch"), out = box.querySelector("#plResults");
+    let t = null, seq = 0;
+    inp.oninput = () => {
+      clearTimeout(t);
+      const q = inp.value.trim();
+      if (q.length < 3) { out.innerHTML = ""; return; }
+      t = setTimeout(async () => {
+        const my = ++seq;
+        out.innerHTML = `<div class="row small muted">Searching…</div>`;
+        try {
+          const j = await getJSON(`https://site.web.api.espn.com/apis/search/v2?${qs({ query: q, limit: 12, type: "player" })}`);
+          if (my !== seq) return;
+          const hits = ((j.results || []).find(r => r.type === "player") || {}).contents || [];
+          const rows = hits.map(c => ({ league: slugToLeague(c.defaultLeagueSlug || c.league || ""), id: ((/a:(\d+)/.exec(c.uid || "")) || [])[1], name: c.displayName || "", team: c.subtitle || "" }))
+            .filter(r => r.league && r.id).slice(0, 8);
+          out.innerHTML = rows.length ? rows.map(r => `<div class="row pf-row pf-hit"><div class="pf-t"><b>${esc(r.name)}</b><div class="small muted">${esc([r.team, LEAGUE[r.league].name].filter(Boolean).join(" · "))}</div></div>
+              ${followBtn(r.league, r.id, r.name, "", r.team, true)}</div>`).join("") : `<div class="row small muted">No players found for “${esc(q)}”.</div>`;
+        } catch { if (my === seq) out.innerHTML = `<div class="row small muted">Search isn't working right now. Try again in a minute.</div>`; }
+      }, 350);
+    };
+  }
+  // After following / unfollowing anywhere: refresh the list (keeps the search box and results).
+  function repaintPlayersList() {
+    const box = document.getElementById("playersCard");
+    if (!box) return;
+    const keep = box.querySelector("#plSearch").value, res = box.querySelector("#plResults").innerHTML;
+    box.innerHTML = playersCardBody();
+    box.querySelector("#plSearch").value = keep; box.querySelector("#plResults").innerHTML = res;
+    wirePlayers();
+  }
 
   function notifySection(d) {
     const sw = (id, title, hint) => `<div class="switch-row"><div class="txt"><div>${title}</div>${hint ? `<span class="small muted">${hint}</span>` : ""}</div>
@@ -1849,7 +1898,7 @@
           : `<div class="row muted">No injuries reported.</div>`)}
       ${d.news.length ? sec("news", "News", d.news.length, d.news.map(n => `<a class="row tp-news" href="${esc(n.link)}" target="_blank" rel="noopener"><div><strong>${esc(n.headline)}</strong>${n.description ? `<div class="small muted">${esc(n.description.slice(0, 140))}</div>` : ""}</div></a>`).join("")) : ""}
       ${sec("roster", "Roster", d.roster.reduce((n, g) => n + g.players.length, 0), d.roster.length ? d.roster.map(g => `<details class="tp-roster" data-sec="pos:${esc(g.name)}" ${secOpen("pos:" + g.name) ? "open" : ""}><summary>${esc(g.name)} <span class="small muted">${g.players.length}</span></summary>
-          ${g.players.map(p => `<div class="row tp-player"><span class="num">${esc(p.jersey || "")}</span><span class="nm">${playerLink(v.league, p.id ? { id: p.id, displayName: p.name } : null, p.name)}</span><span class="small muted">${esc(p.pos)}</span>${p.status ? `<span class="inj ${injClass(p.status)}">${esc(p.status)}</span>` : ""}</div>`).join("")}</details>`).join("")
+          ${g.players.map(p => `<div class="row tp-player"><span class="num">${esc(p.jersey || "")}</span><span class="nm">${playerLink(v.league, p.id ? { id: p.id, displayName: p.name } : null, p.name)}</span><span class="small muted">${esc(p.pos)}</span>${p.status ? `<span class="inj ${injClass(p.status)}">${esc(p.status)}</span>` : ""}${p.id ? followBtn(v.league, p.id, p.name, v.id, (d.team || {}).name || "") : ""}</div>`).join("")}</details>`).join("")
           : `<div class="row muted">Roster not available.</div>`)}`;
     box.querySelectorAll("[data-tpfull]").forEach(b => b.onclick = () => { full[b.dataset.tpfull] = !full[b.dataset.tpfull]; const y = window.scrollY; paintTeamPage(); window.scrollTo(0, y); });
     // Remember which sections are open or closed (this phone only).
@@ -2101,6 +2150,53 @@
     const p = e.target.closest("[data-player]");
     if (p) { e.preventDefault(); e.stopPropagation(); openPlayer(p.dataset.player, p.dataset.name || p.textContent.trim()); }
   }, true);
+  // ---- Following players (any team): saved on your profile as favorite_players [{league, id, name, team_id, team}].
+  // After each game, the alert checker sends a "big game" alert for them (see server/notify.ts bigGameLine).
+  const myPlayers = () => (state.sub && Array.isArray(state.sub.favorite_players) ? state.sub.favorite_players : []);
+  const followingPlayer = (league, id) => myPlayers().some(p => p.league === league && String(p.id) === String(id));
+  async function setMyPlayers(list) {
+    const prev = myPlayers();
+    state.sub.favorite_players = list; if (state.draft) state.draft.favorite_players = list;
+    const { error } = await sb.from("subscribers").update({ favorite_players: list }).eq("id", state.user.id);
+    if (error) { state.sub.favorite_players = prev; if (state.draft) state.draft.favorite_players = prev; toast("Couldn't save that. Try again."); return false; }
+    return true;
+  }
+  // p = { league, id, name, team_id?, team? }. Without a team id, look it up (ESPN's player data has the current team).
+  async function toggleFollowPlayer(p) {
+    const on = !followingPlayer(p.league, p.id);
+    if (on && myPlayers().length >= 50) { toast("You can follow up to 50 players."); return null; }
+    if (on && !p.team_id) {
+      try {
+        const a = (await getJSON(`${ATHLETE}/${LEAGUE[p.league].path}/athletes/${encodeURIComponent(p.id)}`)).athlete || {};
+        p = { ...p, name: p.name || a.displayName || "", team_id: String((a.team || {}).id || ""), team: (a.team || {}).displayName || p.team || "" };
+      } catch { /* follow anyway; the alert needs the team, so say so */ }
+      if (!p.team_id) { toast("Couldn't find that player's team. Try again later."); return null; }
+    }
+    const list = on ? [...myPlayers(), { league: p.league, id: String(p.id), name: p.name, team_id: String(p.team_id), team: p.team || "" }]
+      : myPlayers().filter(x => !(x.league === p.league && String(x.id) === String(p.id)));
+    if (!(await setMyPlayers(list))) return null;
+    toast(on ? `⭐ Following ${p.name}. You'll get an alert after a big game.` : `Stopped following ${p.name}`);
+    document.querySelectorAll(`[data-follow="${CSS.escape(p.league + ":" + p.id)}"]`).forEach(b => paintFollowBtn(b, on));
+    if (typeof repaintPlayersList === "function") repaintPlayersList();
+    return on;
+  }
+  function paintFollowBtn(b, on) {
+    b.setAttribute("aria-pressed", String(on));
+    b.setAttribute("aria-label", `${on ? "Stop following" : "Follow"} ${b.dataset.name || "player"}`);
+    b.innerHTML = b.classList.contains("pp-follow") ? (on ? "★ Following" : "☆ Follow") : (on ? "★" : "☆");
+  }
+  // A star button. `big` = the player page's "☆ Follow" button.
+  const followBtn = (league, id, name, teamId, team, big) => `<button type="button" class="${big ? "pp-follow" : "pl-star"}" data-follow="${esc(league)}:${esc(String(id))}"
+      data-name="${esc(name)}" data-team-id="${esc(String(teamId || ""))}" data-team="${esc(team || "")}" aria-pressed="${followingPlayer(league, id)}"
+      aria-label="${followingPlayer(league, id) ? "Stop following" : "Follow"} ${esc(name)}">${big ? (followingPlayer(league, id) ? "★ Following" : "☆ Follow") : (followingPlayer(league, id) ? "★" : "☆")}</button>`;
+  $app.addEventListener("click", e => {
+    const b = e.target.closest("[data-follow]");
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const [league, id] = b.dataset.follow.split(":");
+    b.disabled = true;
+    toggleFollowPlayer({ league, id, name: b.dataset.name, team_id: b.dataset.teamId, team: b.dataset.team }).finally(() => { b.disabled = false; });
+  }, true);
   // A tappable name (blue, with ›) for a player with an ESPN id.
   const playerLink = (league, a, label) => a && a.id && LEAGUE[league]
     ? `<button type="button" class="pl-link" data-player="${esc(league)}:${esc(String(a.id))}" data-name="${esc(a.displayName || label || "")}">${esc(label)}</button>`
@@ -2172,6 +2268,7 @@
       <section class="card pp-bio">
         <div class="pp-av" style="background:${esc(color)}">${esc(a.jersey || (a.displayName || "?").split(" ").map(w => w[0]).join("").slice(0, 2))}</div>
         <div class="pp-who"><h1>${esc(a.displayName || v.name)}</h1>
+          ${LEAGUE[v.league] && !isPeople(v.league) ? followBtn(v.league, v.id, a.displayName || v.name, team.id, team.displayName, true) : ""}
           <div class="small muted">${[((a.position || {}).abbreviation), a.jersey ? `#${a.jersey}` : ""].filter(Boolean).map(esc).join(" · ")}${team.id ? ` · <button type="button" class="pl-link" data-team="${esc(v.league)}:${esc(String(team.id))}">${esc(team.displayName || team.name || "")}</button>` : ""}</div>
           ${facts.length ? `<div class="small muted">${facts.map(esc).join(" · ")}</div>` : ""}
           ${status ? `<span class="pp-status ${bad ? "bad" : "ok"}">● ${esc(status)}${injDetail ? ` · ${esc(injDetail)}` : ""}</span>` : ""}

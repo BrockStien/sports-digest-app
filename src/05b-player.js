@@ -24,6 +24,53 @@
     const p = e.target.closest("[data-player]");
     if (p) { e.preventDefault(); e.stopPropagation(); openPlayer(p.dataset.player, p.dataset.name || p.textContent.trim()); }
   }, true);
+  // ---- Following players (any team): saved on your profile as favorite_players [{league, id, name, team_id, team}].
+  // After each game, the alert checker sends a "big game" alert for them (see server/notify.ts bigGameLine).
+  const myPlayers = () => (state.sub && Array.isArray(state.sub.favorite_players) ? state.sub.favorite_players : []);
+  const followingPlayer = (league, id) => myPlayers().some(p => p.league === league && String(p.id) === String(id));
+  async function setMyPlayers(list) {
+    const prev = myPlayers();
+    state.sub.favorite_players = list; if (state.draft) state.draft.favorite_players = list;
+    const { error } = await sb.from("subscribers").update({ favorite_players: list }).eq("id", state.user.id);
+    if (error) { state.sub.favorite_players = prev; if (state.draft) state.draft.favorite_players = prev; toast("Couldn't save that. Try again."); return false; }
+    return true;
+  }
+  // p = { league, id, name, team_id?, team? }. Without a team id, look it up (ESPN's player data has the current team).
+  async function toggleFollowPlayer(p) {
+    const on = !followingPlayer(p.league, p.id);
+    if (on && myPlayers().length >= 50) { toast("You can follow up to 50 players."); return null; }
+    if (on && !p.team_id) {
+      try {
+        const a = (await getJSON(`${ATHLETE}/${LEAGUE[p.league].path}/athletes/${encodeURIComponent(p.id)}`)).athlete || {};
+        p = { ...p, name: p.name || a.displayName || "", team_id: String((a.team || {}).id || ""), team: (a.team || {}).displayName || p.team || "" };
+      } catch { /* follow anyway; the alert needs the team, so say so */ }
+      if (!p.team_id) { toast("Couldn't find that player's team. Try again later."); return null; }
+    }
+    const list = on ? [...myPlayers(), { league: p.league, id: String(p.id), name: p.name, team_id: String(p.team_id), team: p.team || "" }]
+      : myPlayers().filter(x => !(x.league === p.league && String(x.id) === String(p.id)));
+    if (!(await setMyPlayers(list))) return null;
+    toast(on ? `⭐ Following ${p.name}. You'll get an alert after a big game.` : `Stopped following ${p.name}`);
+    document.querySelectorAll(`[data-follow="${CSS.escape(p.league + ":" + p.id)}"]`).forEach(b => paintFollowBtn(b, on));
+    if (typeof repaintPlayersList === "function") repaintPlayersList();
+    return on;
+  }
+  function paintFollowBtn(b, on) {
+    b.setAttribute("aria-pressed", String(on));
+    b.setAttribute("aria-label", `${on ? "Stop following" : "Follow"} ${b.dataset.name || "player"}`);
+    b.innerHTML = b.classList.contains("pp-follow") ? (on ? "★ Following" : "☆ Follow") : (on ? "★" : "☆");
+  }
+  // A star button. `big` = the player page's "☆ Follow" button.
+  const followBtn = (league, id, name, teamId, team, big) => `<button type="button" class="${big ? "pp-follow" : "pl-star"}" data-follow="${esc(league)}:${esc(String(id))}"
+      data-name="${esc(name)}" data-team-id="${esc(String(teamId || ""))}" data-team="${esc(team || "")}" aria-pressed="${followingPlayer(league, id)}"
+      aria-label="${followingPlayer(league, id) ? "Stop following" : "Follow"} ${esc(name)}">${big ? (followingPlayer(league, id) ? "★ Following" : "☆ Follow") : (followingPlayer(league, id) ? "★" : "☆")}</button>`;
+  $app.addEventListener("click", e => {
+    const b = e.target.closest("[data-follow]");
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const [league, id] = b.dataset.follow.split(":");
+    b.disabled = true;
+    toggleFollowPlayer({ league, id, name: b.dataset.name, team_id: b.dataset.teamId, team: b.dataset.team }).finally(() => { b.disabled = false; });
+  }, true);
   // A tappable name (blue, with ›) for a player with an ESPN id.
   const playerLink = (league, a, label) => a && a.id && LEAGUE[league]
     ? `<button type="button" class="pl-link" data-player="${esc(league)}:${esc(String(a.id))}" data-name="${esc(a.displayName || label || "")}">${esc(label)}</button>`
@@ -95,6 +142,7 @@
       <section class="card pp-bio">
         <div class="pp-av" style="background:${esc(color)}">${esc(a.jersey || (a.displayName || "?").split(" ").map(w => w[0]).join("").slice(0, 2))}</div>
         <div class="pp-who"><h1>${esc(a.displayName || v.name)}</h1>
+          ${LEAGUE[v.league] && !isPeople(v.league) ? followBtn(v.league, v.id, a.displayName || v.name, team.id, team.displayName, true) : ""}
           <div class="small muted">${[((a.position || {}).abbreviation), a.jersey ? `#${a.jersey}` : ""].filter(Boolean).map(esc).join(" · ")}${team.id ? ` · <button type="button" class="pl-link" data-team="${esc(v.league)}:${esc(String(team.id))}">${esc(team.displayName || team.name || "")}</button>` : ""}</div>
           ${facts.length ? `<div class="small muted">${facts.map(esc).join(" · ")}</div>` : ""}
           ${status ? `<span class="pp-status ${bad ? "bad" : "ok"}">● ${esc(status)}${injDetail ? ` · ${esc(injDetail)}` : ""}</span>` : ""}

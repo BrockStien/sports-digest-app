@@ -850,3 +850,15 @@ body.hdr-hide #view .chat-head .brand-head { box-shadow: 0 3px 0 var(--brand-blu
 .gp-pbp { display: flex; gap: 10px; align-items: flex-start; }
 .gp-pbp img, .gp-pbp .gp-noimg { width: 20px; height: 20px; flex: none; object-fit: contain; margin-top: 2px; }
 .gp-pbp.scoring .gp-ptext > div:first-child { font-weight: 600; }
+
+/* Following players */
+.pl-star { border: 0; background: none; font-size: 20px; line-height: 1; padding: 4px 6px; color: #c99a1a; cursor: pointer; margin-left: auto; flex: none; }
+.pl-star[aria-pressed="false"] { color: var(--muted); }
+.pp-follow { margin: 6px 0 2px; border: 1.5px solid var(--rule); background: var(--card); color: var(--ink); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; flex: none; }
+.pp-follow[aria-pressed="true"] { border-color: #c99a1a; color: #8a6a00; background: color-mix(in srgb, var(--brand-yellow) 22%, var(--card)); }
+.players-card .pf-row { display: flex; align-items: center; gap: 10px; }
+.players-card .pf-t { flex: 1; min-width: 0; }
+.players-card .pf-search input { width: 100%; }
+.players-card .pf-hint { margin: 8px 14px 12px; }
+:root[data-theme="dark"] .pp-follow[aria-pressed="true"] { color: var(--brand-yellow); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pp-follow[aria-pressed="true"] { color: var(--brand-yellow); } }

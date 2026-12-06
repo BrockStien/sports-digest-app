@@ -42,6 +42,7 @@
     headlines_per_league: 3, favorites_only_headlines: true, calendar_links: "all",
     calendar_attachment: true, reminder_minutes: 30, ticket_links: "favorites",
     theme: "system", email_style: "detailed", email_frequency: "daily",
+    favorite_players: [],   // players followed on any team (saved right away when you tap ☆)
   };
   const PUSH_ON = !!(CFG.VAPID_PUBLIC_KEY && CFG.VAPID_PUBLIC_KEY.length > 40);
   const NOTIFY_DEFAULTS = {

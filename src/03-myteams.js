@@ -231,6 +231,7 @@
         </details>
         <p class="hint" id="teamHint">${first ? "Search for any team or athlete. Picking one from a sport you haven't checked turns that sport on." : "Favorites save as soon as you add or remove them. Picking one from a sport you haven't checked turns that sport on."}</p>
       </div>
+      ${first ? "" : `<section class="card players-card" id="playersCard">${playersCardBody()}</section>`}
       ${first ? "" : `<button type="button" class="card set-link" id="openSettings"><span class="sg-icon">⚙︎</span><span class="sg-t"><b>Settings</b><span class="small muted">Email, alerts, calendar, phone & widget, appearance, account</span></span><span class="chev">›</span></button>`}
       </div>
 
@@ -305,6 +306,7 @@
     ["active", "calendar_attachment", "favorites_only_headlines"].forEach(id => view.querySelector("#" + id).onchange = e => d[id] = e.target.checked);
     ["reminder_minutes", "headlines_per_league"].forEach(id => view.querySelector("#" + id).oninput = e => d[id] = e.target.value);
     if (PUSH_ON) wireNotify(view, d);
+    wirePlayers();
 
     paintChips();
     paintPicker();
@@ -578,6 +580,52 @@
   const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+  // ---- Players you follow (any team): list, and a search box (ESPN's player search).
+  function playersCardBody() {
+    const list = myPlayers();
+    return `<div class="card-head"><span>⭐ Players you follow</span><span class="small muted">${list.length || ""}</span></div>
+      ${list.map(p => `<div class="row pf-row"><div class="pf-t">${playerLink(p.league, { id: p.id, displayName: p.name }, p.name)}
+          <div class="small muted">${esc([p.team, (LEAGUE[p.league] || {}).name].filter(Boolean).join(" · "))}</div></div>${followBtn(p.league, p.id, p.name, p.team_id, p.team)}</div>`).join("")}
+      <div class="row pf-search"><input type="search" id="plSearch" placeholder="Find a player, e.g. Kaprizov" autocomplete="off" aria-label="Find a player"></div>
+      <div id="plResults"></div>
+      <p class="hint pf-hint">${list.length ? "You'll get an alert after each big game." : "Follow players on any team and get an alert after their big games."} You can also tap ☆ on a team's roster or a player's page.</p>`;
+  }
+  // ESPN's search: league from the result's league slug, player id from its uid ("s:70~l:90~a:3942335").
+  const slugToLeague = slug => Object.keys(LEAGUE).find(k => !isPeople(k) && LEAGUE[k].path && LEAGUE[k].path.split("/").pop() === slug);
+  function wirePlayers() {
+    const box = document.getElementById("playersCard");
+    if (!box) return;
+    const inp = box.querySelector("#plSearch"), out = box.querySelector("#plResults");
+    let t = null, seq = 0;
+    inp.oninput = () => {
+      clearTimeout(t);
+      const q = inp.value.trim();
+      if (q.length < 3) { out.innerHTML = ""; return; }
+      t = setTimeout(async () => {
+        const my = ++seq;
+        out.innerHTML = `<div class="row small muted">Searching…</div>`;
+        try {
+          const j = await getJSON(`https://site.web.api.espn.com/apis/search/v2?${qs({ query: q, limit: 12, type: "player" })}`);
+          if (my !== seq) return;
+          const hits = ((j.results || []).find(r => r.type === "player") || {}).contents || [];
+          const rows = hits.map(c => ({ league: slugToLeague(c.defaultLeagueSlug || c.league || ""), id: ((/a:(\d+)/.exec(c.uid || "")) || [])[1], name: c.displayName || "", team: c.subtitle || "" }))
+            .filter(r => r.league && r.id).slice(0, 8);
+          out.innerHTML = rows.length ? rows.map(r => `<div class="row pf-row pf-hit"><div class="pf-t"><b>${esc(r.name)}</b><div class="small muted">${esc([r.team, LEAGUE[r.league].name].filter(Boolean).join(" · "))}</div></div>
+              ${followBtn(r.league, r.id, r.name, "", r.team, true)}</div>`).join("") : `<div class="row small muted">No players found for “${esc(q)}”.</div>`;
+        } catch { if (my === seq) out.innerHTML = `<div class="row small muted">Search isn't working right now. Try again in a minute.</div>`; }
+      }, 350);
+    };
+  }
+  // After following / unfollowing anywhere: refresh the list (keeps the search box and results).
+  function repaintPlayersList() {
+    const box = document.getElementById("playersCard");
+    if (!box) return;
+    const keep = box.querySelector("#plSearch").value, res = box.querySelector("#plResults").innerHTML;
+    box.innerHTML = playersCardBody();
+    box.querySelector("#plSearch").value = keep; box.querySelector("#plResults").innerHTML = res;
+    wirePlayers();
+  }
 
   function notifySection(d) {
     const sw = (id, title, hint) => `<div class="switch-row"><div class="txt"><div>${title}</div>${hint ? `<span class="small muted">${hint}</span>` : ""}</div>
