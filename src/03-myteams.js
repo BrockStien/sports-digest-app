@@ -193,7 +193,7 @@
         <div class="sg-body">${body}</div></details>`;
     view.innerHTML = `
       <div class="mode-${mode}">
-      <header class="top"><div>
+      <header class="top brand-head"><div>
         ${mode === "settings" ? `<button class="btn link back" type="button" id="toTeams">‹ My Teams</button><h1>Settings</h1>`
           : `<div class="kicker">${BRAND}${first ? "Welcome" : "Your teams"}</div><h1>${first ? "Pick your teams" : "My Teams"}</h1>`}
       </div>${mode === "teams" && !first ? `<button class="icon-btn" type="button" id="toSettings" aria-label="Settings">⚙︎</button>` : ""}</header>

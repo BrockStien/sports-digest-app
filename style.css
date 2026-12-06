@@ -4,10 +4,18 @@
   --ink: #18181b;
   --muted: #71717a;
   --rule: #e4e4e7;
-  --accent: #1f5fbf;
+  --accent: #1f63d8;
   --danger: #c8102e;
   --accent-ink: #ffffff;
-  --fav: #fff7e6;
+  --fav: #fff8e0;
+  /* Brand (from the logo) */
+  --brand: #0f1f3d;
+  --brand-blue: #2f74e8;
+  --brand-yellow: #ffd24a;
+  --brand-soft: #b9c8e6;     /* muted text on navy */
+  --brand-bar: #0f1f3d;      /* league/team bars */
+  --star: #a87900;           /* "Your team" gold, readable on the cream rows */
+  --on-brand-active: #0f1f3d;
   --ticket: #1d6b3a;
   --live: #c8102e;
   --chip: #f4f4f5;
@@ -19,34 +27,38 @@
 /* Dark colors: follow the phone's setting unless the person picked Light or Dark in My Teams. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0f0f11;
-    --card: #1b1b1f;
+    --bg: #0a1426;
+    --card: #111f3a;
     --ink: #f4f4f5;
-    --muted: #a1a1aa;
-    --rule: #2e2e33;
-    --accent: #6aa2ff;
+    --muted: #a3b0c8;
+    --rule: #22365c;
+    --accent: #7aa9ff;
     --danger: #ff5c73;
-    --fav: #2a2214;
+    --fav: #2a2410;
     --ticket: #4ade80;
     --live: #ff5c73;
-    --chip: #26262b;
+    --chip: #1a2a4a;
     --shadow: none;
+    --brand-bar: #16284a;
+    --star: #ffd24a;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-    --bg: #0f0f11;
-    --card: #1b1b1f;
+    --bg: #0a1426;
+    --card: #111f3a;
     --ink: #f4f4f5;
-    --muted: #a1a1aa;
-    --rule: #2e2e33;
-    --accent: #6aa2ff;
+    --muted: #a3b0c8;
+    --rule: #22365c;
+    --accent: #7aa9ff;
     --danger: #ff5c73;
-    --fav: #2a2214;
+    --fav: #2a2410;
     --ticket: #4ade80;
     --live: #ff5c73;
-    --chip: #26262b;
+    --chip: #1a2a4a;
     --shadow: none;
+    --brand-bar: #16284a;
+    --star: #ffd24a;
     color-scheme: dark;
 }
 
@@ -696,3 +708,46 @@ button, a, input, select, textarea, label, summary, [role="button"] { touch-acti
 
 /* Small logo before the label above each main tab's title */
 .kicker .brand-mark { width: 18px; height: 18px; border-radius: 5px; vertical-align: -4px; margin-right: 7px; }
+
+
+/* ---------- Brand colors (navy / blue / yellow from the logo) ---------- */
+/* Main tab headers: navy with the blue + yellow stripes underneath */
+#view .brand-head { background: var(--brand) !important; color: #fff; }
+#view .brand-head, body.scrolled #view .brand-head { box-shadow: 0 3px 0 var(--brand-blue), 0 7px 0 var(--brand-yellow); }
+body.hdr-hide #view .brand-head { box-shadow: none; }
+#view header.top.brand-head:not(.static) { margin-bottom: 18px; padding-bottom: 12px; }
+#view .brand-head h1 { color: #fff; }
+#view .brand-head .kicker, #view .brand-head #updated, #view .brand-head .muted { color: var(--brand-soft); }
+#view .brand-head .icon-btn { background: rgba(255,255,255,.1); border-color: transparent; color: #fff; }
+#view .brand-head .seg { background: rgba(255,255,255,.1); }
+#view .brand-head .seg button { color: var(--brand-soft); }
+#view .brand-head .seg button[aria-pressed="true"] { background: #fff; color: var(--on-brand-active); box-shadow: none; }
+#view .brand-head .seg button[disabled] { opacity: .5; }
+#view .brand-head .pk-btn { color: var(--brand-soft); }
+#view .brand-head .pk-btn.due { color: var(--brand-yellow); }
+#view .brand-head .btn.link { color: #fff; }
+/* Selected buttons elsewhere: navy (blue in dark mode) */
+.seg button[aria-pressed="true"] { background: var(--brand); color: #fff; }
+.btn.primary { background: var(--brand); border-color: var(--brand); }
+/* League bars (Games) and team bars (Schedule): navy with a yellow underline */
+.league-sec > summary.card-head, .sched-card > .card-head { background: var(--brand-bar) !important; color: #fff; border-bottom: 3px solid var(--brand-yellow); }
+.league-sec .card-head > span:first-child { color: #fff !important; }
+.league-sec .card-head span, .sched-card > .card-head > span { color: var(--brand-soft); }
+.league-sec .card-head .live { color: #ff8a8a !important; }
+.league-sec .card-head .btn.link, .sched-card > .card-head .btn.link { color: #fff; }
+.sched-card > .card-head .team-link, .sched-card > .card-head .team-link .chev { color: #fff; }
+/* Your teams: yellow edge and gold star */
+.row.fav { box-shadow: inset 4px 0 0 var(--brand-yellow); }
+.star { color: var(--star); font-weight: 600; }
+.chip .star { font-weight: 400; }
+/* Bottom tabs: navy label with a small yellow marker on the current tab */
+.tabs button[aria-current="page"] { color: var(--brand); }
+.tabs button[aria-current="page"]::before { content: ""; position: absolute; top: 0; left: 30%; right: 30%; height: 3px; border-radius: 0 0 3px 3px; background: var(--brand-yellow); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .seg button[aria-pressed="true"], :root:not([data-theme="light"]) .btn.primary { background: var(--brand-blue); border-color: var(--brand-blue); }
+  :root:not([data-theme="light"]) .tabs button[aria-current="page"] { color: #fff; }
+  :root:not([data-theme="light"]) #view .brand-head { background: #0c1a33 !important; }
+}
+:root[data-theme="dark"] .seg button[aria-pressed="true"], :root[data-theme="dark"] .btn.primary { background: var(--brand-blue); border-color: var(--brand-blue); }
+:root[data-theme="dark"] .tabs button[aria-current="page"] { color: #fff; }
+:root[data-theme="dark"] #view .brand-head { background: #0c1a33 !important; }

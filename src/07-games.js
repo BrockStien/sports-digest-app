@@ -46,7 +46,7 @@
     const hasFavs = s.favorite_teams.length > 0;
     if (!hasFavs) state.myTeamsOnly = false;
     document.getElementById("view").innerHTML = `
-      <div class="sticky-head can-compact">
+      <div class="sticky-head can-compact brand-head">
       <header class="top static">
         <div><div class="kicker">${BRAND}${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1><span class="l-long">${esc(longDate(s.timezone, state.day))}</span><span class="l-short" aria-hidden="true">${esc(longDate(s.timezone, state.day).replace(/^(\w{3})\w*/, "$1"))}</span></h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh scores">${ICON.refresh}</button>
@@ -204,7 +204,7 @@
     if (state.newsMine === null) state.newsMine = hasFavs && s.favorites_only_headlines;
     if (!hasFavs) state.newsMine = false;
     document.getElementById("view").innerHTML = `
-      <header class="top">
+      <header class="top brand-head">
         <div><div class="kicker">${BRAND}${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1>News</h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh news">${ICON.refresh}</button>
       </header>
@@ -398,7 +398,7 @@
     const sc = state.sched;
     if (!sc.inited) { sc.view = store.get("schedView") === "standings" ? "standings" : "schedule"; sc.inited = true; }
     document.getElementById("view").innerHTML = `
-      <div class="sticky-head can-compact sched-head" data-ch="59">
+      <div class="sticky-head can-compact sched-head brand-head" data-ch="59">
       <header class="top static">
         <div><div class="kicker">${BRAND}My teams</div><h1>${sc.view === "standings" ? "Standings" : "Schedule"}</h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
