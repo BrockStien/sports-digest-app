@@ -413,6 +413,7 @@
     if (data) syncPhone();          // keep this phone's notification sign-up current
     const joinCode = (location.hash.match(/^#join=([0-9a-fA-F]{6,32})$/) || [])[1] || store.get("pendingJoin");
     const chatLink = location.hash.match(/^#chat\/([0-9a-f-]{36})(?:\/([a-z0-9]{2,8}:\d+|general|pickem)(?:\/([a-z]{3,5}))?)?$/);
+    const gameLink = (location.hash.match(/^#game\/([a-z]{2,6}:\d{1,14})$/) || [])[1];   // from the widget: one game's page
     if (location.hash === "#admin") state.wantAdmin = true;
     state.tab = data ? (location.hash === "#games" ? "today" : (store.get("tab") || "today")) : "teams";
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
@@ -422,6 +423,7 @@
     if (data && joinCode) handleJoin(joinCode.toLowerCase());
     else if (joinCode) store.set("pendingJoin", joinCode);          // finish signing up first, then join
     else if (data && chatLink) { if (chatLink[2] === "pickem") state.pk = { groupId: chatLink[1], view: "picks", setup: false, contest: chatLink[3] }; openGroup(chatLink[1], chatLink[2] || null); }
+    else if (data && gameLink) openGame(gameLink);
   }
 
   function renderNotConfigured() {
@@ -3907,6 +3909,12 @@
       if (!state.sub) { if (j) store.set("pendingJoin", j[1]); return; }
       if (j) handleJoin(j[1].toLowerCase());
       else { if (c[2] === "pickem") state.pk = { groupId: c[1], view: "picks", setup: false, contest: c[3] }; openGroup(c[1], c[2] || null); }
+      return;
+    }
+    const gm = (location.hash.match(/^#game\/([a-z]{2,6}:\d{1,14})$/) || [])[1];
+    if (gm) {
+      history.replaceState(null, "", location.pathname + location.search);
+      if (state.sub) openGame(gm);
       return;
     }
     if (location.hash === "#admin") {

@@ -1,6 +1,8 @@
 // Sports Digest widget for the Scriptable app (iPhone / iPad).
 // Shows your teams' games: live scores, today's start times, recent finals and what's next.
-// Works on the home screen (small, medium, large) and the lock screen.
+// During a game: a live scoreboard (situation, last play, chance to win). Works on the home screen and lock screen.
+// It updates itself: once a day it checks the app for a newer version of this script.
+const WIDGET_VERSION = 2;
 
 // ========================= YOUR SETTINGS =========================
 // Your Sports Digest account. Paste the same two values as the app's config.js.
@@ -38,17 +40,58 @@ const PATHS = {
 };
 const LEAGUE_NAMES = { nfl: "NFL", nba: "NBA", nhl: "NHL", mlb: "MLB", wnba: "WNBA", cfb: "CFB", cbb: "CBB" };
 
-const RED = new Color("#c8102e");
-const ACCENT = Color.dynamic(new Color("#1f5fbf"), new Color("#6aa2ff"));   // brand blue
-const BG = Color.dynamic(new Color("#ffffff"), new Color("#1b1b1f"));
-const INK = Color.dynamic(new Color("#18181b"), new Color("#f4f4f5"));
-const MUTED = Color.dynamic(new Color("#71717a"), new Color("#a1a1aa"));
-const LIVE = Color.dynamic(new Color("#c8102e"), new Color("#ff5c73"));
+// Brand colors (navy, blue and yellow from the app logo).
+const RED = new Color("#ff6b6b");
+const ACCENT = new Color("#ffd24a");          // yellow: the SPORTS DIGEST label
+const BG = new Color("#0f1f3d");              // navy
+const INK = new Color("#ffffff");
+const MUTED = new Color("#b9c8e6");
+const LIVE = new Color("#ff6b6b");
+const BLUE = new Color("#4f8df7");
+const TRACK = new Color("#33476e");
+const PANEL = new Color("#ffffff", 0.08);
 
 const fm = FileManager.local();
 const CACHE_DIR = fm.joinPath(fm.cacheDirectory(), "sports-digest-widget");
 if (!fm.fileExists(CACHE_DIR)) fm.createDirectory(CACHE_DIR, true);
 const DATA_CACHE = fm.joinPath(CACHE_DIR, "games.json");
+
+// ------------------------------------------------------------ updates itself
+// Once a day: fetch the newest widget.js from the app and, if its WIDGET_VERSION is higher, replace this script.
+// The new version runs from the next refresh on. Your sign-in is kept (it's stored separately).
+const UPDATE_KEY = "sportsdigest.updateCheck";
+async function selfUpdate() {
+  try {
+    if (!APP_URL || typeof module === "undefined" || !module.filename) return;
+    const last = Keychain.contains(UPDATE_KEY) ? Number(Keychain.get(UPDATE_KEY)) : 0;
+    if (Date.now() - last < 24 * 3600e3) return;
+    Keychain.set(UPDATE_KEY, String(Date.now()));
+    const req = new Request(APP_URL.replace(/\/?$/, "/") + "widget.js?check=" + Date.now());
+    req.timeoutInterval = 10;
+    const code = await req.loadString();
+    const v = Number((code.match(/const WIDGET_VERSION = (\d+);/) || [])[1] || 0);
+    if (!(v > WIDGET_VERSION) || !/Sports Digest widget for the Scriptable app/.test(code) || code.length < 5000) return;
+    const icloud = FileManager.iCloud();
+    const mgr = module.filename.startsWith(icloud.documentsDirectory()) ? icloud : FileManager.local();
+    mgr.writeString(module.filename, code);
+  } catch (e) { /* try again tomorrow */ }
+}
+
+// ------------------------------------------------------------ which live game the small widget shows
+// The game that started first; when it ends, the next one. Tapping the widget during two live games lets you switch.
+const PIN_KEY = "sportsdigest.pinnedGame";
+function readPin() { try { return Keychain.contains(PIN_KEY) ? JSON.parse(Keychain.get(PIN_KEY)) : null; } catch (e) { return null; } }
+function setPin(id) { try { id ? Keychain.set(PIN_KEY, JSON.stringify({ id, at: Date.now() })) : (Keychain.contains(PIN_KEY) && Keychain.remove(PIN_KEY)); } catch (e) {} }
+function liveGames(games) {
+  const live = games.filter(g => g.state === "in").sort((a, b) => new Date(a.date) - new Date(b.date));
+  const pin = readPin();
+  if (pin) {
+    const i = live.findIndex(g => g.id === pin.id);
+    if (i > 0) live.unshift(live.splice(i, 1)[0]);
+    else if (i < 0 && Date.now() - pin.at > 30 * 60e3) setPin(null);   // that game is over: back to the first-started rule
+  }
+  return live;
+}
 
 // ------------------------------------------------------------ settings
 function parseTeams(text) {
@@ -320,6 +363,40 @@ async function loadTeamGame(fav) {
   };
 }
 
+// Live details from the league's scoreboard: situation (down & distance, outs), last play, chance to win.
+function ymdOf(date) { return fmtDate(new Date(date), "yyyyMMdd"); }
+async function liveInfo(g) {
+  const tries = g.league === "cfb" ? ["", "groups=80", "groups=81"] : g.league === "cbb" ? ["", "groups=50"] : [""];
+  for (const extra of tries) {
+    const q = `dates=${ymdOf(g.date)}${extra ? "&" + extra : ""}${g.league === "cfb" || g.league === "cbb" ? "&limit=400" : ""}`;
+    const data = await getJSON(`${ESPN}/${PATHS[g.league]}/scoreboard?${q}`);
+    const ev = (data.events || []).find(e => String(e.id) === g.id);
+    if (!ev) continue;
+    const comp = (ev.competitions || [])[0] || {};
+    const sit = comp.situation || {};
+    const st = (comp.status || ev.status || {}).type || {};
+    const lp = sit.lastPlay || {};
+    const prob = lp.probability || sit.probability || null;
+    const home = (comp.competitors || []).find(c => c.homeAway === "home") || {};
+    const away = (comp.competitors || []).find(c => c.homeAway === "away") || {};
+    let situation = sit.downDistanceText || sit.shortDownDistanceText || "";
+    if (g.league === "mlb" && sit.outs != null) {
+      const on = [sit.onFirst && "1st", sit.onSecond && "2nd", sit.onThird && "3rd"].filter(Boolean);
+      situation = `${sit.outs} out${sit.outs === 1 ? "" : "s"} · ${on.length ? "on " + on.join(" & ") : "bases empty"}`;
+    }
+    const myHome = String(home.id || (home.team || {}).id) === g.myId;
+    const homePct = prob && prob.homeWinPercentage != null ? Number(prob.homeWinPercentage) : null;
+    return {
+      detail: st.shortDetail || st.detail || g.detail, state: st.state || g.state,
+      homeScore: scoreOf(home), awayScore: scoreOf(away),
+      situation, possession: sit.possession ? String(sit.possession) : "",
+      lastPlay: (lp.text || "").replace(/\s+/g, " ").trim(),
+      myWinPct: homePct == null ? null : Math.round(100 * (myHome ? homePct : 1 - homePct - (prob.tiePercentage || 0))),
+    };
+  }
+  return null;
+}
+
 async function loadAll() {
   const results = await Promise.all(TEAMS.map(f => loadTeamGame(f).catch(e => ({ fav: f, error: String(e) }))));
   const ok = results.filter(r => !r.error);
@@ -335,6 +412,16 @@ async function loadAll() {
   // Two favorites playing each other show once.
   const seen = new Set();
   const games = ok.filter(g => !g.none && (seen.has(g.id) ? false : seen.add(g.id)));
+  // Live games: add the scoreboard's details (and its fresher score).
+  await Promise.all(games.filter(g => g.state === "in").map(async g => {
+    try {
+      const li = await liveInfo(g);
+      if (!li) return;
+      g.live = li; g.detail = li.detail || g.detail; g.state = li.state || g.state;
+      if (li.homeScore !== "") g.home.score = li.homeScore;
+      if (li.awayScore !== "") g.away.score = li.awayScore;
+    } catch (e) { /* the basic score still shows */ }
+  }));
   const out = { games, at: Date.now(), failed: results.length - ok.length };
   fm.writeString(DATA_CACHE, JSON.stringify(out));
   return out;
@@ -434,7 +521,7 @@ async function bigGame(w, g) {
 async function gameRow(w, g, compact) {
   const row = w.addStack();
   row.layoutHorizontally(); row.centerAlignContent(); row.spacing = 6;
-  if (g.link) row.url = g.link;
+  row.url = gameUrl(g);
   const showScore = g.state !== "pre";
   for (const [i, t] of [[0, g.away], [1, g.home]]) {
     if (i === 1) { const at = row.addText(showScore ? "–" : "@"); at.font = Font.systemFont(13); at.textColor = MUTED; }
@@ -467,13 +554,144 @@ function emptyMessage(w, data) {
   t.font = Font.systemFont(13); t.textColor = MUTED;
 }
 
+// ------------------------------------------------------------ live layouts
+const gameUrl = g => APP_URL ? APP_URL.replace(/\/?$/, "/") + "#game/" + g.league + ":" + g.id : (g.link || "https://www.espn.com");
+const scoreText = g => `${label(g.away)} ${g.away.score}–${g.home.score} ${label(g.home)}`;
+// "4:12 - 3rd" -> "Q3 4:12" (football, NBA), "P2 10:32" (hockey), "H2 12:34" (college hoops). Halftime, End of 3rd, etc. stay as they are.
+function shortDetail(g) {
+  const d = g.detail || "Live";
+  const m = d.match(/^([\d:.]+) - (\d)(?:st|nd|rd|th)(?:\s+(?:Half|Quarter|Period))?$/i);
+  if (m) return `${g.league === "nhl" ? "P" : g.league === "cbb" ? "H" : "Q"}${m[2]} ${m[1]}`;
+  const ot = d.match(/^([\d:.]+) - (\d*OT)$/i);
+  return ot ? `${ot[2]} ${ot[1]}` : d;
+}
+
+function liveTag(stack, g, size, extra) {
+  const t = stack.addText("● LIVE · " + shortDetail(g) + (extra ? " · " + extra : ""));
+  t.font = Font.heavySystemFont(size); t.textColor = LIVE; t.lineLimit = 1; t.minimumScaleFactor = 0.7;
+}
+function winBar(stack, pct, width) {
+  const dc = new DrawContext(); dc.size = new Size(width, 6); dc.opaque = false; dc.respectScreenScale = true;
+  const track = new Path(); track.addRoundedRect(new Rect(0, 0, width, 6), 3, 3); dc.addPath(track); dc.setFillColor(TRACK); dc.fillPath();
+  const fill = new Path(); fill.addRoundedRect(new Rect(0, 0, Math.max(6, Math.round(width * pct / 100)), 6), 3, 3); dc.addPath(fill); dc.setFillColor(BLUE); dc.fillPath();
+  const img = stack.addImage(dc.getImage()); img.imageSize = new Size(width, 6);
+}
+function scoreLine(stack, t, g, nameSize, scoreSize, useName) {
+  const row = stack.addStack(); row.layoutHorizontally(); row.centerAlignContent();
+  const n = row.addText(useName ? `${t.name}` : label(t));
+  n.font = t.id === g.myId ? Font.boldSystemFont(nameSize) : Font.semiboldSystemFont(nameSize); n.textColor = INK; n.lineLimit = 1; n.minimumScaleFactor = 0.7;
+  if (g.live && g.live.possession && g.live.possession === t.id) { row.addSpacer(5); const b = row.addText("🏈"); b.font = Font.systemFont(Math.max(9, nameSize - 4)); }
+  row.addSpacer();
+  const other = t === g.home ? g.away : g.home;
+  const sc = row.addText(t.score || "0");
+  sc.font = Font.heavySystemFont(scoreSize); sc.textColor = Number(t.score || 0) >= Number(other.score || 0) ? INK : MUTED;
+}
+function small(stack, text, size, color, lines) {
+  const t = stack.addText(text); t.font = Font.systemFont(size); t.textColor = color || MUTED; t.lineLimit = lines || 1; t.minimumScaleFactor = 0.8; return t;
+}
+function chanceText(g) { return g.live && g.live.myWinPct != null ? `${g.myAbbr || "Your team"} ${g.live.myWinPct}% to win` : ""; }
+function lastPlayPanel(stack, g, size, lines) {
+  if (!g.live || !g.live.lastPlay) return;
+  const p = stack.addStack(); p.layoutVertically(); p.backgroundColor = PANEL; p.cornerRadius = 8; p.setPadding(5, 7, 5, 7);
+  const t = p.addText("Last play  " + g.live.lastPlay); t.font = Font.systemFont(size); t.textColor = INK; t.lineLimit = lines;
+}
+
+async function smallLive(w, g, others) {
+  liveTag(w, g, 10);
+  w.addSpacer(5);
+  scoreLine(w, g.away, g, 15, 24);
+  scoreLine(w, g.home, g, 15, 24);
+  w.addSpacer(4);
+  const li = g.live || {};
+  if (li.situation) small(w, li.situation, 11);
+  if (li.myWinPct != null) { w.addSpacer(3); winBar(w, li.myWinPct, 128); w.addSpacer(2); small(w, chanceText(g), 10); }
+  w.addSpacer();
+  if (others.length) small(w, `+ ${scoreText(others[0])}${others.length > 1 ? ` (+${others.length - 1})` : ""} · tap to switch`, 9);
+}
+
+function liveColumn(col, g, compact) {
+  col.layoutVertically();
+  col.size = new Size(compact ? 140 : 150, 0);   // fixed width so the scores never get squeezed
+  col.url = gameUrl(g);
+  liveTag(col, g, compact ? 9 : 10);
+  col.addSpacer(4);
+  scoreLine(col, g.away, g, compact ? 14 : 16, compact ? 22 : 26, !compact);
+  scoreLine(col, g.home, g, compact ? 14 : 16, compact ? 22 : 26, !compact);
+  col.addSpacer(4);
+  const li = g.live || {};
+  if (li.situation) small(col, li.situation, 11);
+  if (li.myWinPct != null) { col.addSpacer(3); winBar(col, li.myWinPct, compact ? 128 : 140); col.addSpacer(2); small(col, chanceText(g) + (g.tv && !compact ? " · " + g.tv : ""), 10); }
+}
+
+async function mediumLive(w, live, data) {
+  w.setPadding(12, 14, 12, 14);
+  const row = w.addStack(); row.layoutHorizontally(); row.topAlignContent();
+  if (live.length >= 2) {
+    liveColumn(row.addStack(), live[0], true);
+    row.addSpacer(16);
+    liveColumn(row.addStack(), live[1], true);
+    w.addSpacer();
+    if (live.length > 2) small(w, `+${live.length - 2} more live`, 10);
+    return;
+  }
+  const g = live[0];
+  liveColumn(row.addStack(), g, false);
+  row.addSpacer(14);
+  const right = row.addStack(); right.layoutVertically(); right.url = gameUrl(g);
+  lastPlayPanel(right, g, 12, 4);
+  right.addSpacer(6);
+  small(right, "Updated " + fmtDate(new Date(data.at), "h:mm a"), 10);
+  w.addSpacer();
+}
+
+async function largeLive(w, live, rest, data) {
+  w.setPadding(14, 16, 14, 16);
+  header(w, data, 11);
+  w.addSpacer(8);
+  const shown = live.slice(0, 2);
+  for (let i = 0; i < shown.length; i++) {
+    const g = shown[i];
+    if (i) w.addSpacer(10);
+    const box = w.addStack(); box.layoutVertically(); box.url = gameUrl(g);
+    liveTag(box, g, 11, g.tv);
+    box.addSpacer(4);
+    scoreLine(box, g.away, g, 17, 28, true);
+    scoreLine(box, g.home, g, 17, 28, true);
+    const li = g.live || {};
+    const meta = [li.situation, li.myWinPct != null ? chanceText(g) : ""].filter(Boolean).join(" · ");
+    if (meta) { box.addSpacer(3); small(box, meta, 12); }
+    if (li.myWinPct != null) { box.addSpacer(3); winBar(box, li.myWinPct, 296); }
+    if (li.lastPlay) { box.addSpacer(6); lastPlayPanel(box, g, 12, shown.length > 1 ? 2 : 3); }
+  }
+  const more = [...live.slice(2), ...rest].slice(0, shown.length > 1 ? 2 : 4);
+  if (more.length) {
+    w.addSpacer(10);
+    for (let i = 0; i < more.length; i++) { if (i) w.addSpacer(6); await gameRow(w, more[i], true); }
+  }
+  w.addSpacer();
+}
+
+function countdown(w, g) {
+  small(w, "NEXT · " + (sameDay(new Date(g.date), new Date()) ? "TODAY" : fmtDate(new Date(g.date), "EEE").toUpperCase()), 10);
+  w.addSpacer(3);
+  const m = w.addText(`${g.away.name} @ ${g.home.name}`); m.font = Font.boldSystemFont(15); m.textColor = INK; m.lineLimit = 2; m.minimumScaleFactor = 0.7;
+  w.addSpacer(4);
+  if (!g.tbd) { const d = w.addDate(new Date(g.date)); d.applyRelativeStyle(); d.font = Font.heavySystemFont(22); d.textColor = INK; d.minimumScaleFactor = 0.6; }
+  small(w, [whenText(g), g.tv].filter(Boolean).join(" · "), 10);
+}
+
 async function buildWidget(data, family) {
   const w = new ListWidget();
-  const games = ordered(data.games || []);
+  const all = ordered(data.games || []);
+  const live = liveGames(all);
+  const rest = all.filter(g => g.state !== "in");
+  const games = [...live, ...rest];
   w.url = ACCOUNT.state === "expired" ? URLScheme.forRunningScript()
+        : live.length >= 2 ? URLScheme.forRunningScript() + "?switch=1"
+        : live.length === 1 ? gameUrl(live[0])
         : APP_URL || (games[0] && games[0].link) || "https://www.espn.com";
   // Ask iOS to refresh sooner during live games (iOS decides the exact timing).
-  const refreshMin = games.some(g => g.state === "in") ? 5
+  const refreshMin = live.length ? 5
     : games.some(g => g.state === "pre" && new Date(g.date) - Date.now() < 2 * HOUR) ? 15 : 60;
   w.refreshAfterDate = new Date(Date.now() + refreshMin * 60e3);
 
@@ -481,17 +699,23 @@ async function buildWidget(data, family) {
   if (family === "accessoryInline") {
     w.setPadding(0, 0, 0, 0);
     const g = games[0];
-    w.addText(g ? `${label(g.away)} ${g.state !== "pre" ? g.away.score + "–" + g.home.score + " " : "@ "}${label(g.home)} · ${statusText(g)}` : "No games");
+    w.addText(g ? `${label(g.away)} ${g.state !== "pre" ? g.away.score + "–" + g.home.score + " " : "@ "}${label(g.home)} · ${g.state === "in" ? shortDetail(g) : statusText(g)}` : "No games");
     return w;
   }
   if (family === "accessoryCircular") {
     w.setPadding(0, 0, 0, 0);
     const g = games[0];
     w.addSpacer();
-    const a = w.addText(g ? (g.state === "pre" ? (g.myAbbr || "") : `${g.away.score}-${g.home.score}`) : "—");
-    a.font = Font.boldSystemFont(14); a.centerAlignText(); a.minimumScaleFactor = 0.6;
-    const b = w.addText(g ? (g.state === "pre" ? fmtDate(new Date(g.date), "h:mm") : g.state === "in" ? "LIVE" : "F") : "");
-    b.font = Font.systemFont(10); b.centerAlignText();
+    if (g && g.state === "in") {
+      const top = w.addText(g.myAbbr || ""); top.font = Font.systemFont(9); top.centerAlignText();
+      const a = w.addText(`${g.away.score}-${g.home.score}`); a.font = Font.boldSystemFont(14); a.centerAlignText(); a.minimumScaleFactor = 0.6;
+      const b = w.addText(shortDetail(g).split(" ")[0]); b.font = Font.systemFont(9); b.centerAlignText(); b.minimumScaleFactor = 0.7;
+    } else {
+      const a = w.addText(g ? (g.state === "pre" ? (g.myAbbr || "") : `${g.away.score}-${g.home.score}`) : "—");
+      a.font = Font.boldSystemFont(14); a.centerAlignText(); a.minimumScaleFactor = 0.6;
+      const b = w.addText(g ? (g.state === "pre" ? fmtDate(new Date(g.date), "h:mm") : "F") : "");
+      b.font = Font.systemFont(10); b.centerAlignText();
+    }
     w.addSpacer();
     return w;
   }
@@ -502,9 +726,18 @@ async function buildWidget(data, family) {
       emptyMessage(w, data); return w;
     }
     const g = games[0];
+    if (g.state === "in") {
+      const st = w.addText("● " + shortDetail(g)); st.font = Font.boldSystemFont(12); st.lineLimit = 1;
+      const line = w.addText(`${label(g.away)} ${g.away.score} · ${label(g.home)} ${g.home.score}`);
+      line.font = Font.boldSystemFont(15); line.lineLimit = 1; line.minimumScaleFactor = 0.7;
+      const li = g.live || {};
+      const sub = li.situation || (li.myWinPct != null ? chanceText(g) : "") || (live[1] ? "Also: " + scoreText(live[1]) : "");
+      if (sub) { const x = w.addText(sub); x.font = Font.systemFont(11); x.lineLimit = 1; x.minimumScaleFactor = 0.8; x.textOpacity = 0.8; }
+      return w;
+    }
     const line = w.addText(`${label(g.away)} ${g.state !== "pre" ? g.away.score + " – " + g.home.score + " " : "@ "}${label(g.home)}`);
     line.font = Font.boldSystemFont(15); line.lineLimit = 1; line.minimumScaleFactor = 0.7;
-    const st = w.addText((g.state === "in" ? "● " : "") + statusText(g));
+    const st = w.addText(statusText(g));
     st.font = Font.systemFont(13); st.lineLimit = 1;
     const n = games[1];
     if (n) {
@@ -519,10 +752,13 @@ async function buildWidget(data, family) {
 
   if (family === "small") {
     w.setPadding(12, 12, 12, 12);
+    if (live.length) { await smallLive(w, live[0], live.slice(1)); return w; }
     header(w, data, 9);
     w.addSpacer(8);
     if (!games.length) { emptyMessage(w, data); w.addSpacer(); return w; }
-    await bigGame(w, games[0]);
+    const g = games[0];
+    if (g.state === "pre" && new Date(g.date) - Date.now() < 24 * HOUR) { countdown(w, g); w.addSpacer(); return w; }
+    await bigGame(w, g);
     w.addSpacer();
     if (games.length > 1) {
       const more = w.addText(`+${games.length - 1} more`);
@@ -530,6 +766,9 @@ async function buildWidget(data, family) {
     }
     return w;
   }
+
+  if (family === "medium" && live.length) { await mediumLive(w, live, data); return w; }
+  if ((family === "large" || family === "extraLarge") && live.length) { await largeLive(w, live, rest, data); return w; }
 
   const max = family === "medium" ? 3 : family === "extraLarge" ? 8 : 6;
   w.setPadding(12, 14, 12, 14);
@@ -545,9 +784,29 @@ async function buildWidget(data, family) {
   return w;
 }
 
+// Tapping the small or Lock Screen widget during two live games: choose which one it shows.
+async function switchGame() {
+  let games = [];
+  try { games = JSON.parse(fm.readString(DATA_CACHE)).games || []; } catch (e) { /* nothing cached */ }
+  const live = liveGames(games);
+  if (live.length < 2) { await tell("One game on", live.length ? "Only one of your teams is playing right now." : "None of your teams are playing right now."); return; }
+  const a = new Alert();
+  a.title = "Show which game?";
+  a.message = "The small and Lock Screen widgets switch at their next refresh (usually within a few minutes).";
+  live.forEach((g, i) => a.addAction(`${i === 0 ? "✓ " : ""}${scoreText(g)} · ${shortDetail(g)}`));
+  a.addCancelAction("Cancel");
+  const i = await a.presentSheet();
+  if (i >= 0) setPin(live[i].id);
+}
+
 // ------------------------------------------------------------ run
+await selfUpdate();
+const QP = (typeof args !== "undefined" && args.queryParameters) ? args.queryParameters : {};
+// Opened by tapping the widget during two live games: just the switch menu.
+const switching = !config.runsInWidget && !!QP.switch;
+if (switching) await switchGame();
 // Inside the Scriptable app, show the sign-in menu first.
-const proceed = config.runsInWidget ? true : await menu();
+const proceed = switching ? false : config.runsInWidget ? true : await menu();
 
 if (proceed) {
   if (param) {

@@ -17,6 +17,12 @@
       else { if (c[2] === "pickem") state.pk = { groupId: c[1], view: "picks", setup: false, contest: c[3] }; openGroup(c[1], c[2] || null); }
       return;
     }
+    const gm = (location.hash.match(/^#game\/([a-z]{2,6}:\d{1,14})$/) || [])[1];
+    if (gm) {
+      history.replaceState(null, "", location.pathname + location.search);
+      if (state.sub) openGame(gm);
+      return;
+    }
     if (location.hash === "#admin") {
       history.replaceState(null, "", location.pathname + location.search);
       if (state.sub) { state.wantAdmin = true; checkAdmin(); }
