@@ -825,9 +825,6 @@ body.hdr-hide #view .chat-head .brand-head { box-shadow: 0 3px 0 var(--brand-blu
 #view .pk-strip .pk-week-t b { font-size: 16px; }
 #view .pk-strip .pk-week-t .small { display: inline; margin-left: 4px; }
 #view .pk-strip .pk-week .icon-btn { width: 32px; height: 32px; font-size: 20px; }
-#pk.pk-slide-l { animation: pkSlideL .22s ease-out; }
-#pk.pk-slide-r { animation: pkSlideR .22s ease-out; }
-@keyframes pkSlideL { from { transform: translateX(24px); opacity: .4; } to { transform: none; opacity: 1; } }
-@keyframes pkSlideR { from { transform: translateX(-24px); opacity: .4; } to { transform: none; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { #pk.pk-slide-l, #pk.pk-slide-r { animation: none; } }
+#pk { touch-action: pan-y; will-change: transform; }   /* sideways drags are ours (week swipe), up/down scrolls */
+#view { overflow-x: clip; }
 .pk-sort { margin: 0 0 10px; }

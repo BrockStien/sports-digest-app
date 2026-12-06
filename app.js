@@ -2230,6 +2230,34 @@
     return `Week of ${f(a, { month: "short", day: "numeric" })}–${f(b, new Date(a).getUTCMonth() === new Date(b).getUTCMonth() ? { day: "numeric" } : { month: "short", day: "numeric" })}`;
   }
   // sel.cal = a Tuesday–Monday week (0 = this week, -1 = last week, 1 = next week); without it, the next 7 days.
+  // Weeks already loaded (and the ones next to the week on screen, fetched ahead) so swiping is instant. 60 s.
+  const PK_CACHE = new Map();
+  function pkGamesCached(settings, c, sel, fresh = false) {
+    const key = c + "|" + JSON.stringify(settings) + "|" + JSON.stringify(sel), hit = PK_CACHE.get(key);
+    if (!fresh && hit && Date.now() - hit.at < 60e3) return hit.p;
+    const p = pkGames(settings, sel);
+    PK_CACHE.set(key, { at: Date.now(), p });
+    p.catch(() => PK_CACHE.delete(key));
+    if (PK_CACHE.size > 40) PK_CACHE.delete(PK_CACHE.keys().next().value);
+    return p;
+  }
+  // After a week is on screen: fetch last and next week in the background.
+  function pkPrefetch(g) {
+    const pk = state.pk, c = pk && pk.contest;
+    if (!c || c === "all" || pk.setup) return;
+    const settings = pkSettingsFor(g.pickem || {}, c);
+    const near = [];
+    if (PK_WEEKLY[c]) {
+      const w = (pk.weekly || {})[c];
+      if (!w || !w.week) return;
+      const max = (PK_WEEKLY[c].max || {})[w.type] || 18;
+      for (const d of [1, -1]) if (w.week + d >= 1 && w.week + d <= max) near.push({ ...(pk.weekSel || {}), [c]: { week: w.week + d, type: w.type } });
+    } else {
+      const off = pk.calOff || 0;
+      for (const d of [1, -1]) if (off + d <= 4 && off + d >= pkMinOff(g, pk)) near.push({ cal: off + d });
+    }
+    setTimeout(() => near.forEach(sel => pkGamesCached(settings, c, sel)), 300);
+  }
   async function pkGames(settings, sel = {}) {
     const now = Date.now(), out = new Map(), weekly = {};
     const cal = sel.cal == null ? null : (() => { const w = pkWeekStart(pkWeekStart().at + sel.cal * 7 * 864e5 + 36e5 * 12); return { off: sel.cal, ymd: w.ymd, at: w.at, end: pkWeekStart(w.at + 8 * 864e5).at }; })();
@@ -2289,7 +2317,7 @@
         <div id="pkNav"></div>
       </div></div>
       <div id="pk"><div class="empty">Loading…</div></div>`;
-    wirePkSwipe(g);
+    wirePkSwipe();
     const su = document.getElementById("pkSetup");
     if (su) su.onclick = () => { if (pk.setup) { pk.setup = false; } else { pk.setup = true; } renderPickem(g); window.scrollTo(0, 0); };
     document.getElementById("back").onclick = () => {
@@ -2308,7 +2336,7 @@
       if (pk.setup && !pkContests(g.pickem).length) { toast("Pick at least one Pick'em, then tap Save"); return; }
       pk.view = b.dataset.pv; pk.setup = false; renderPickem(g);
     });
-    document.getElementById("refresh").onclick = () => { pk.at = 0; loadPickem(g); };
+    document.getElementById("refresh").onclick = () => { pk.at = 0; PK_CACHE.clear(); loadPickem(g); };
     paintPickem(g);
     if (!pk.at || Date.now() - pk.at > 60e3) loadPickem(g);
   }
@@ -2330,7 +2358,7 @@
     }
     const settings = pkSettingsFor(g.pickem || {}, c);
     const [games] = await Promise.all([
-      c ? pkGames(settings, PK_WEEKLY[c] ? (pk.weekSel || {}) : { cal: pk.calOff || 0 }) : Promise.resolve({ weekly: {}, games: [] }),
+      c ? pkGamesCached(settings, c, PK_WEEKLY[c] ? (pk.weekSel || {}) : { cal: pk.calOff || 0 }) : Promise.resolve({ weekly: {}, games: [] }),
       loadMembers(g.id),
     ]);
     // The leaderboard's "Week" and the tiebreaker follow the week on screen (official week for NFL / college football).
@@ -2397,15 +2425,17 @@
     box.querySelectorAll("[data-sort]").forEach(b => b.onclick = () => { pk.sortPct = b.dataset.sort === "pct"; paintOverall(g, box); pkPinNav(box); });
     box.querySelectorAll("[data-season]").forEach(b => b.onclick = async () => {
       pk.seasonOff = Math.min(0, off + +b.dataset.season);
+      pk.slideDir = +b.dataset.season;
       document.querySelectorAll("[data-season]").forEach(x => x.disabled = true);
       const { data } = await sb.rpc("pickem_board_all", { g: g.id, season_off: pk.seasonOff });
-      pk.board = data || []; paintOverall(g, box); pkPinNav(box);
+      pk.board = data || []; paintOverall(g, box); pkPinNav(box); pkSlideIn(box);
     });
   }
   function wirePkSeason(g, box) {
     const pk = state.pk;
     box.querySelectorAll("[data-season]").forEach(b => b.onclick = async () => {
       pk.seasonOff = Math.min(0, (pk.seasonOff || 0) + +b.dataset.season);
+      pk.slideDir = +b.dataset.season;
       document.querySelectorAll("[data-season]").forEach(x => x.disabled = true);
       const { data } = await sb.rpc("pickem_board", { g: g.id, contest: pk.contest, period: pk.seasonOff ? "none" : pkPeriod(pk), season_off: pk.seasonOff });
       pk.board = data || []; paintPickem(g);
@@ -2416,11 +2446,13 @@
     box.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => {
       const lg = b.dataset.wk, w = pk.weekly[lg];
       pk.weekSel = { ...(pk.weekSel || {}), [lg]: { week: w.week + +b.dataset.dir, type: w.type } };
+      pk.slideDir = +b.dataset.dir;
       pk.at = 0; pk.tbDraft = null; document.querySelectorAll("[data-wk]").forEach(x => x.disabled = true);
       loadPickem(g);
     });
     box.querySelectorAll("[data-cal]").forEach(b => b.onclick = () => {
       pk.calOff = (pk.calOff || 0) + +b.dataset.cal; pk.tbDraft = null;
+      pk.slideDir = +b.dataset.cal;
       pk.at = 0; document.querySelectorAll("[data-cal]").forEach(x => x.disabled = true);
       loadPickem(g);
     });
@@ -2433,41 +2465,80 @@
     slot.replaceChildren(...(w ? [w] : []));
   }
   function paintPickem(g) {
+    const box = document.getElementById("pk");
     paintPickemBody(g);
-    pkPinNav(document.getElementById("pk"));
+    pkPinNav(box);
+    pkSlideIn(box);
+    if (state.pk && state.pk.at) pkPrefetch(g);
   }
-  // Swipe left / right on the games for next / last week (or season); on the pinned bar, for the next / last tab.
-  function wirePkSwipe(g) {
+  // A new week slides in from the side it was swiped toward (right for next, left for last).
+  function pkSlideIn(box) {
+    const pk = state.pk, dir = pk && pk.slideDir;
+    if (!box || !dir) return;
+    pk.slideDir = 0;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { box.style.transition = box.style.transform = box.style.opacity = ""; return; }
+    box.style.transition = "none";
+    box.style.transform = `translateX(${dir * 28}%)`; box.style.opacity = "0";
+    void box.offsetWidth;
+    box.style.transition = "transform .24s cubic-bezier(.2,.8,.2,1), opacity .2s ease-out";
+    box.style.transform = ""; box.style.opacity = "";
+  }
+  // Swipe on the games: the week follows your finger; let go past a quarter of the screen (or flick) for next / last
+  // week (or season). On the pinned bar, a swipe changes tab. Vertical scrolling is left alone.
+  function wirePkSwipe() {
     const view = document.getElementById("view");
-    let x0 = 0, y0 = 0, t0 = 0, on = false, inBar = false;
-    view.ontouchstart = e => {
-      const t = e.touches[0], el = e.target;
-      on = e.touches.length === 1 && !el.closest("input, textarea, select, .pk-contests, .brand-head");
+    if (view.dataset.pkSwipe) return;   // the listeners stay on #view; install once
+    view.dataset.pkSwipe = "1";
+    let x0 = 0, y0 = 0, t0 = 0, dx = 0, mode = "off", inBar = false;
+    const box = () => document.getElementById("pk");
+    const navBtn = dir => { const b = document.querySelector(`#pkNav [data-dir="${dir}"], #pkNav [data-cal="${dir}"], #pkNav [data-season="${dir}"]`); return b && !b.disabled ? b : null; };
+    const settle = () => { const b = box(); if (!b) return; b.style.transition = "transform .22s cubic-bezier(.2,.8,.2,1), opacity .2s"; b.style.transform = ""; b.style.opacity = ""; };
+    view.addEventListener("touchstart", e => {
+      const el = e.target, pk = state.pk;
+      mode = "off";
+      if (!document.getElementById("pkNav") || !pk || pk.setup || e.touches.length !== 1) return;
+      if (el.closest("input, textarea, select, .pk-contests, .brand-head")) return;
       inBar = !!el.closest(".pk-strip");
-      x0 = t.clientX; y0 = t.clientY; t0 = Date.now();
-    };
-    view.ontouchend = e => {
-      if (!on) return; on = false;
-      const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
-      if (Math.abs(dx) < 60 || Math.abs(dx) < 2 * Math.abs(dy) || Date.now() - t0 > 700) return;   // not a clear sideways swipe
-      const dir = dx < 0 ? 1 : -1;   // swipe left = forward
-      const pk = state.pk;
-      if (!pk || pk.setup) return;
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); dx = 0; mode = "wait";
+    }, { passive: true });
+    view.addEventListener("touchmove", e => {
+      if (mode === "off" || mode === "y") return;
+      const t = e.touches[0], mx = t.clientX - x0, my = t.clientY - y0;
+      if (mode === "wait") {
+        if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+        mode = Math.abs(mx) > Math.abs(my) * 1.2 ? "x" : "y";
+        if (mode === "y") return;
+      }
+      if (inBar) { dx = mx; return; }
+      e.preventDefault();   // sideways: we move the week, the page doesn't scroll
+      const b = box(); if (!b) return;
+      dx = navBtn(mx < 0 ? 1 : -1) ? mx : mx * 0.25;   // a little give at the first / last week
+      b.style.transition = "none";
+      b.style.transform = `translateX(${dx}px)`;
+      b.style.opacity = String(1 - Math.min(0.5, Math.abs(dx) / (window.innerWidth * 1.2)));
+    }, { passive: false });
+    const end = () => {
+      const was = mode; mode = "off";
+      if (was !== "x") return;
+      const dir = dx < 0 ? 1 : -1, fast = Math.abs(dx) / Math.max(1, Date.now() - t0) > 0.45;
       if (inBar) {
+        if (Math.abs(dx) < 50) return;
         const tabs = [...document.querySelectorAll("[data-pv]")], i = tabs.findIndex(b => b.getAttribute("aria-pressed") === "true");
-        const next = tabs[i + dir];
-        if (next) next.click();
+        if (tabs[i + dir]) tabs[i + dir].click();
         return;
       }
-      const btn = document.querySelector(`#pkNav [data-dir="${dir}"], #pkNav [data-cal="${dir}"], #pkNav [data-season="${dir}"]`);
-      if (btn && !btn.disabled) { btn.click(); pkSwipeHint(dir); }
+      const btn = navBtn(dir), b = box();
+      if (!btn || !b || !(Math.abs(dx) > window.innerWidth * 0.25 || (fast && Math.abs(dx) > 40))) return settle();
+      b.style.transition = "transform .16s ease-in, opacity .16s ease-in";
+      b.style.transform = `translateX(${-dir * window.innerWidth * 0.6}px)`; b.style.opacity = "0";
+      setTimeout(() => {
+        btn.click();   // loads that week; it slides in from the other side
+        // Not in yet (slow connection)? Show that it's loading instead of a blank space.
+        setTimeout(() => { const x = box(); if (x && state.pk && state.pk.slideDir) { x.innerHTML = `<div class="empty">Loading…</div>`; x.style.transition = "none"; x.style.transform = ""; x.style.opacity = ""; } }, 350);
+      }, 150);
     };
-  }
-  function pkSwipeHint(dir) {
-    const box = document.getElementById("pk");
-    if (!box) return;
-    box.classList.remove("pk-slide-l", "pk-slide-r"); void box.offsetWidth;
-    box.classList.add(dir > 0 ? "pk-slide-l" : "pk-slide-r");
+    view.addEventListener("touchend", end);
+    view.addEventListener("touchcancel", () => { if (mode === "x" && !inBar) settle(); mode = "off"; });
   }
   function paintPickemBody(g) {
     const box = document.getElementById("pk"), pk = state.pk;
