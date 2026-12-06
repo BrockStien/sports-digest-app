@@ -893,7 +893,7 @@ export function perfectUsers(rows: { user_id: string; event_id: string; result: 
   return [...by.entries()].filter(([, x]) => !x.bad && [...eligible].every(id => x.wins.has(id))).map(([user_id]) => ({ user_id, n: eligible.size }));
 }
 // Calendar weeks (NBA, NHL, MLB, college hoops, Our Teams): look the week's games up again.
-async function eligibleCalendar(d: Deps, pickem: any, contest: string, from: number): Promise<Set<string>> {
+export async function eligibleCalendar(d: Deps, pickem: any, contest: string, from: number): Promise<Set<string>> {
   const until = from + 7 * 864e5, evs: any[] = [];
   if (contest === "teams") {
     for (const t of (pickem?.teams ?? []) as any[]) {
