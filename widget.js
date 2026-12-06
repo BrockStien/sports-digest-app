@@ -2,7 +2,7 @@
 // Shows your teams' games: live scores, today's start times, recent finals and what's next.
 // During a game: a live scoreboard (situation, last play, chance to win). Works on the home screen and lock screen.
 // It updates itself: once a day it checks the app for a newer version of this script.
-const WIDGET_VERSION = 2;
+const WIDGET_VERSION = 3;
 
 // ========================= YOUR SETTINGS =========================
 // Your Sports Digest account. Paste the same two values as the app's config.js.
@@ -333,7 +333,11 @@ async function loadTeamGame(fav) {
   const t = data.team;
   if (!t) return { fav, error: "not found" };
   const ev = (t.nextEvent || [])[0];
-  if (!ev) return { fav, team: t.displayName, none: true };
+  if (!ev) return { fav, team: t.displayName, none: true, teamObj: t, myId: String(t.id) };
+  return eventToGame(ev, fav, t);
+}
+// One ESPN event (from the team page or a scoreboard) as a widget game.
+function eventToGame(ev, fav, t) {
   const comp = (ev.competitions || [])[0] || {};
   const cs = comp.competitors || [];
   const side = c => ({
@@ -355,7 +359,7 @@ async function loadTeamGame(fav) {
   }
   const link = ((ev.links || []).find(l => (l.rel || []).includes("summary")) || (ev.links || [])[0] || {}).href || "";
   return {
-    fav, league: fav.league, myId: String(t.id), myAbbr: t.abbreviation,
+    fav, teamObj: t, league: fav.league, myId: String(t.id), myAbbr: t.abbreviation,
     record: t.record && t.record.items && t.record.items[0] ? t.record.items[0].summary : "",
     id: String(ev.id || ""), date: ev.date, tbd: comp.timeValid === false || ev.timeValid === false,
     state: status.state || "pre", detail: status.shortDetail || status.detail || "",
@@ -371,7 +375,12 @@ async function liveInfo(g) {
     const q = `dates=${ymdOf(g.date)}${extra ? "&" + extra : ""}${g.league === "cfb" || g.league === "cbb" ? "&limit=400" : ""}`;
     const data = await getJSON(`${ESPN}/${PATHS[g.league]}/scoreboard?${q}`);
     const ev = (data.events || []).find(e => String(e.id) === g.id);
-    if (!ev) continue;
+    if (ev) return liveFromEvent(ev, g);
+  }
+  return null;
+}
+function liveFromEvent(ev, g) {
+  {
     const comp = (ev.competitions || [])[0] || {};
     const sit = comp.situation || {};
     const st = (comp.status || ev.status || {}).type || {};
@@ -394,8 +403,36 @@ async function liveInfo(g) {
       myWinPct: homePct == null ? null : Math.round(100 * (myHome ? homePct : 1 - homePct - (prob.tiePercentage || 0))),
     };
   }
-  return null;
 }
+
+// ESPN's team page jumps to the NEXT game once a game starts, so also check today's scoreboard
+// for each league: a favorite's live game (or one that just ended) wins over the team page's next game.
+async function todaysGames(ok) {
+  const now = Date.now(), dates = [ymdOf(now)];
+  if (new Date().getHours() < 5) dates.push(ymdOf(now - 864e5));    // late games from last night
+  for (const lg of [...new Set(ok.map(r => r.fav.league))]) {
+    const mine = ok.filter(r => r.fav.league === lg && r.myId);
+    if (!mine.length) continue;
+    const extras = lg === "cfb" ? ["groups=80&limit=400", "groups=81&limit=400"] : lg === "cbb" ? ["groups=50&limit=400"] : [""];
+    const events = [];
+    for (const d of dates) for (const x of extras) {
+      if (lg === "cfb" && x.startsWith("groups=81") && mine.every(r => events.some(e => hasTeam(e, r.myId)))) continue;
+      try { events.push(...((await getJSON(`${ESPN}/${PATHS[lg]}/scoreboard?dates=${d}${x ? "&" + x : ""}`)).events || [])); } catch (e) { /* keep the team page's game */ }
+    }
+    for (const r of mine) {
+      const theirs = events.filter(e => hasTeam(e, r.myId));
+      const stateOf = e => (((e.competitions || [])[0] || {}).status || e.status || {}).type || {};
+      const live = theirs.find(e => stateOf(e).state === "in");
+      const ended = theirs.filter(e => stateOf(e).state === "post" && now - Date.parse(e.date) < 18 * HOUR).sort((a, b) => Date.parse(b.date) - Date.parse(a.date))[0];
+      const pick = live || (r.none || r.state !== "in" ? ended : null);
+      if (!pick || String(pick.id) === r.id) { if (live && String(live.id) === r.id) r.live = liveFromEvent(live, r); continue; }
+      const g = eventToGame(pick, r.fav, r.teamObj);
+      if (stateOf(pick).state === "in") g.live = liveFromEvent(pick, g);
+      Object.keys(r).forEach(k => delete r[k]); Object.assign(r, g);
+    }
+  }
+}
+function hasTeam(e, id) { return (((e.competitions || [])[0] || {}).competitors || []).some(c => String(c.id || (c.team || {}).id) === String(id)); }
 
 async function loadAll() {
   const results = await Promise.all(TEAMS.map(f => loadTeamGame(f).catch(e => ({ fav: f, error: String(e) }))));
@@ -409,19 +446,21 @@ async function loadAll() {
     }
     return { games: [], offline: true, at: Date.now(), failed: results.length, error: results[0] && results[0].error };
   }
+  await todaysGames(ok);
   // Two favorites playing each other show once.
   const seen = new Set();
   const games = ok.filter(g => !g.none && (seen.has(g.id) ? false : seen.add(g.id)));
   // Live games: add the scoreboard's details (and its fresher score).
   await Promise.all(games.filter(g => g.state === "in").map(async g => {
     try {
-      const li = await liveInfo(g);
+      const li = g.live || await liveInfo(g);
       if (!li) return;
       g.live = li; g.detail = li.detail || g.detail; g.state = li.state || g.state;
       if (li.homeScore !== "") g.home.score = li.homeScore;
       if (li.awayScore !== "") g.away.score = li.awayScore;
     } catch (e) { /* the basic score still shows */ }
   }));
+  games.forEach(g => delete g.teamObj);
   const out = { games, at: Date.now(), failed: results.length - ok.length };
   fm.writeString(DATA_CACHE, JSON.stringify(out));
   return out;
