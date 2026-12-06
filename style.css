@@ -795,3 +795,9 @@ body.hdr-hide #view .brand-head { box-shadow: none; }
 #groupInfo .info-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 #groupInfo h2 { margin: 0; font-size: 20px; }
 @media (prefers-reduced-motion: reduce) { #groupInfo .info-sheet, #groupInfo .ng-bg { animation: none; } }
+
+/* Group chat: the header, thread chips and live score stay pinned while you scroll the messages */
+#view .chat-head { position: sticky; top: 0; z-index: 20; background: var(--bg); margin: 0 -16px 8px; padding: 0 16px; }
+#view .chat-head .thread-chips { padding-bottom: 10px; }
+#view .chat-head .scoreline { position: static; margin-bottom: 10px; }
+body.hdr-hide #view .chat-head .brand-head { box-shadow: 0 3px 0 var(--brand-blue), 0 7px 0 var(--brand-yellow); }

@@ -3711,14 +3711,14 @@
     const view = document.getElementById("view");
     const id = g.id, thread = state.chat.thread;
     const game = findGame(thread);
-    view.innerHTML = `
+    view.innerHTML = `<div class="chat-head">
       <header class="top static brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : "Chat"}</button>
         <h1 style="font-size:22px">${esc(g.name)}</h1></div>
         <div class="head-actions">
           <button type="button" class="icon-btn pk-head" id="openPickem" aria-label="Pick'em">🏆${pkBadge(g)}</button>
           <button type="button" class="icon-btn" id="gset" aria-label="Group info">⋯</button></div></header>
       <div class="thread-chips hidden" id="threadChips"></div>
-      ${game ? `<div class="card scoreline" id="scoreline">${scoreLine(game)}</div>` : ""}
+      ${game ? `<div class="card scoreline" id="scoreline">${scoreLine(game)}</div>` : ""}</div>
       <div id="msgs" class="msgs" aria-live="polite"><div class="empty">Loading…</div></div>
       <form id="composer" class="composer" novalidate>
         <div id="mentionPick" class="mentionpick hidden"></div>
