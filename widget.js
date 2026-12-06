@@ -1,7 +1,7 @@
 // Sports Digest widget for the Scriptable app (iPhone / iPad).
 // Shows your teams' games: live scores, today's start times, recent finals and what's next.
 // During a game: a live scoreboard (situation, last play, chance to win). Works on the home screen and lock screen.
-// It updates itself: once a day it checks the app for a newer version of this script.
+// It updates itself: every few hours it checks the app for a newer version of this script.
 const WIDGET_VERSION = 4;
 
 // ========================= YOUR SETTINGS =========================
@@ -57,14 +57,14 @@ if (!fm.fileExists(CACHE_DIR)) fm.createDirectory(CACHE_DIR, true);
 const DATA_CACHE = fm.joinPath(CACHE_DIR, "games.json");
 
 // ------------------------------------------------------------ updates itself
-// Once a day: fetch the newest widget.js from the app and, if its WIDGET_VERSION is higher, replace this script.
+// Every 3 hours: fetch the newest widget.js from the app and, if its WIDGET_VERSION is higher, replace this script.
 // The new version runs from the next refresh on. Your sign-in is kept (it's stored separately).
 const UPDATE_KEY = "sportsdigest.updateCheck";
 async function selfUpdate() {
   try {
     if (!APP_URL || typeof module === "undefined" || !module.filename) return;
     const last = Keychain.contains(UPDATE_KEY) ? Number(Keychain.get(UPDATE_KEY)) : 0;
-    if (Date.now() - last < 24 * 3600e3) return;
+    if (Date.now() - last < 3 * 3600e3) return;   // check every 3 hours
     Keychain.set(UPDATE_KEY, String(Date.now()));
     const req = new Request(APP_URL.replace(/\/?$/, "/") + "widget.js?check=" + Date.now());
     req.timeoutInterval = 10;
