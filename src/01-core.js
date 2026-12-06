@@ -50,6 +50,7 @@
     notify_highlights: false, notify_milestones: false, notify_drama: false, notify_periods: false,
     notify_news: false, notify_schedule: false, notify_standings: false, notify_tickets: false,
     notify_ticket_price: 75, notify_events: false,
+    quiet_hours: false, quiet_start: 23, quiet_end: 7,   // only finals come through between these hours
   };
   if (PUSH_ON) Object.assign(DEFAULTS, NOTIFY_DEFAULTS);
   const FIELDS = Object.keys(DEFAULTS);

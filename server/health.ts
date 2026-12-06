@@ -2,8 +2,11 @@
 // Checks that everything is working and sends a phone notification to the app's admins
 // (table app_admins) when something breaks, again every 6 hours while it stays broken,
 // and once more when it's fixed. Uses the same secrets as "notify".
+// Also emails the admins (same alerts) when SMTP_USER and SMTP_PASSWORD are set in Supabase:
+// the same Gmail address and app password as the daily email. Sent over port 465 (Supabase blocks 25 and 587).
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import webpush from "npm:web-push@3.6.7";
+import nodemailer from "npm:nodemailer@6.9.16";
 
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 const APP_URL = (Deno.env.get("APP_URL") || "https://brockstien.github.io/sports-digest-app/").replace(/\/?$/, "/");
@@ -19,6 +22,33 @@ const safe = async (key: string, name: string, fn: () => Promise<[boolean, strin
   try { const [ok, detail] = await fn(); return { key, name, ok, detail }; }
   catch (e) { return { key, name, ok: false, detail: String(e).slice(0, 160) }; }
 };
+
+const esc = (s: string) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as any)[c]);
+// Email the watchdog's alerts to the admins. Returns how many went out, or why none did.
+export async function emailAdmins(db: any, adminIds: string[], alerts: { title: string; body: string }[]): Promise<{ sent: number; error?: string }> {
+  const user = Deno.env.get("SMTP_USER"), pass = Deno.env.get("SMTP_PASSWORD");
+  if (!user || !pass) return { sent: 0, error: "not set up (add SMTP_USER and SMTP_PASSWORD in Supabase)" };
+  if (!adminIds.length || !alerts.length) return { sent: 0 };
+  const { data: subs } = await db.from("subscribers").select("email").in("id", adminIds);
+  const to = [...new Set(((subs ?? []) as any[]).map(r => r.email).filter(Boolean))];
+  if (!to.length) return { sent: 0, error: "no admin email address" };
+  const mail = nodemailer.createTransport({ host: Deno.env.get("SMTP_HOST") || "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
+  let sent = 0;
+  for (const a of alerts) {
+    await mail.sendMail({
+      from: `Sports Digest <${Deno.env.get("EMAIL_FROM") || user}>`, to: to.join(", "), subject: a.title,
+      text: `${a.body}\n\nOpen the Admin page: ${APP_URL}#admin`,
+      html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:560px">
+        <div style="background:#0f1f3d;color:#fff;border-radius:12px;padding:16px 18px;border-bottom:5px solid #ffd24a">
+          <div style="font-weight:900;font-style:italic;font-size:18px">Sports Digest watchdog</div>
+          <div style="font-size:20px;font-weight:700;margin-top:8px">${esc(a.title)}</div></div>
+        <p style="font-size:15px;color:#18181b;line-height:1.5">${esc(a.body)}</p>
+        <p><a href="${APP_URL}#admin" style="color:#1f63d8;font-weight:600">Open the Admin page</a></p></div>`,
+    });
+    sent++;
+  }
+  return { sent };
+}
 
 export async function checks(db: any): Promise<Check[]> {
   const { data: snap, error } = await db.rpc("health_snapshot");
@@ -126,13 +156,19 @@ Deno.serve(async (req) => {
       detail: `ESPN's scoreboard didn't load, so ${lg} scores came from the league's own feed. Latest: ${x.last}`.slice(0, 600), at: x.first });
   } catch { /* the log is best-effort */ }
 
-  if (test) log.push({ source: "watchdog", level: "info", title: "Test notification sent", detail: results.map(r => `${r.name} ${r.ok ? "✓" : "✗"}`).join(", ") });
+  if (test) log.push({ source: "watchdog", level: "info", title: "Test notification sent (phone and email)", detail: results.map(r => `${r.name} ${r.ok ? "✓" : "✗"}`).join(", ") });
   if (test) alerts.push({ title: "🛡️ Sports Digest watchdog is on", body: `Checking every 10 minutes. Right now: ${results.map(r => `${r.name} ${r.ok ? "✓" : "✗"}`).join(", ")}.` });
 
-  let sent = 0;
+  let sent = 0, emailed = 0;
   if (alerts.length) {
     const { data: admins } = await db.from("app_admins").select("user_id");
     const ids = ((admins ?? []) as any[]).map(a => a.user_id);
+    // Email too (best-effort: a mail problem never stops the phone alerts).
+    try {
+      const r = await emailAdmins(db, ids, alerts);
+      emailed = r.sent;
+      if (r.error && (test || !/not set up/.test(r.error))) log.push({ source: "watchdog", level: "warn", title: "Watchdog email not sent", detail: r.error });
+    } catch (e) { log.push({ source: "watchdog", level: "warn", title: "Watchdog email failed", detail: String(e).slice(0, 300) }); }
     const { data: phones } = ids.length ? await db.from("push_subscriptions").select("endpoint,p256dh,auth").in("user_id", ids) : { data: [] };
     for (const a of alerts) for (const ph of (phones ?? []) as any[]) {
       try {
@@ -145,5 +181,5 @@ Deno.serve(async (req) => {
   if (log.length) await db.from("audit_log").insert(log.map(l => ({ ...l, at: l.at ?? new Date(now).toISOString() })));   // every row needs the same columns
   if (new Date(now).getUTCMinutes() < 10 && new Date(now).getUTCHours() === 9)     // once a day: keep 90 days
     await db.from("audit_log").delete().lt("at", new Date(now - 90 * 86400e3).toISOString());
-  return Response.json({ checks: results.map(r => ({ [r.key]: r.ok ? "ok" : r.detail })), alerts: alerts.map(a => a.title), sent });
+  return Response.json({ checks: results.map(r => ({ [r.key]: r.ok ? "ok" : r.detail })), alerts: alerts.map(a => a.title), sent, emailed });
 });

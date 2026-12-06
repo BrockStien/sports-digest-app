@@ -801,3 +801,9 @@ body.hdr-hide #view .brand-head { box-shadow: none; }
 #view .chat-head .thread-chips { padding-bottom: 10px; }
 #view .chat-head .scoreline { position: static; margin-bottom: 10px; }
 body.hdr-hide #view .chat-head .brand-head { box-shadow: 0 3px 0 var(--brand-blue), 0 7px 0 var(--brand-yellow); }
+
+/* My Teams → Alerts: quiet hours */
+.quiet-card { padding: 0; }
+.quiet-times { gap: 8px; }
+.quiet-times .txt { flex: none; }
+.quiet-times select { width: auto; flex: 1 1 0; min-width: 0; max-width: 140px; }

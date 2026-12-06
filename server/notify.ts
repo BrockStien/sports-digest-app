@@ -191,6 +191,15 @@ export type User = {
   notify_ticket_price?: number; notify_events?: boolean;
 };
 
+// Quiet hours: [start, end) in the person's own time zone; start > end wraps past midnight (23 -> 7).
+export function isQuiet(q: { tz: string; start: number; end: number } | undefined, now: number): boolean {
+  if (!q || q.start === q.end) return false;
+  const h = localParts(q.tz || "America/Chicago", now).hour;
+  return q.start < q.end ? h >= q.start && h < q.end : h >= q.start || h < q.end;
+}
+// During quiet hours only finals, the morning summary and perfect-week news come through.
+export const QUIET_OK = new Set(["final", "digest"]);
+
 export function follows(u: User, g: Game): boolean {
   if (!u.leagues.includes(g.league)) return false;
   for (const t of [g.home, g.away]) for (const n of [t.full, t.name, t.abbr]) if (n && u.favs.has(n.toLowerCase())) return true;
@@ -209,7 +218,8 @@ export type GameState = {
   lo?: number; hi?: number; cbH?: boolean; cbA?: boolean; ot?: boolean; upset?: boolean; brk?: string; nohit?: boolean;
   vids?: string[]; ms?: string[]; bigN?: number;
 };
-export type Alert = {
+export type Alert = { result?: boolean;   // a golf, race or fight result: comes through during quiet hours like a final
+ 
   kind: "start" | "score" | "final" | "big" | "close" | "digest" | "highlight" | "milestone" | "drama" | "period"
       | "news" | "schedule" | "standings" | "tickets" | "event";
   game: Game | null; title: string; body: string; tag: string; topic?: string; onlyUser?: string; url?: string;
@@ -494,7 +504,7 @@ export function eventAlerts(lg: string, ev: any, prev: any, users: User[]): { se
       const pos = (c: any) => { const same = ps.filter((x: any) => x.score === c.score); return (same.length > 1 ? "T" : "") + (same[0].order ?? "?"); };
       for (const u of fans(ps.map(personName))) {
         const mine = ps.filter((c: any) => likesPerson(u.favs, personName(c))).slice(0, 4).map((c: any) => `${personName(c)} ${pos(c)} (${c.score})`);
-        sends.push({ user: u, alert: { kind: "event", game: null, tag, title: `⛳ Final: ${name}`, body: `Winner: ${leader} (${ps[0]?.score ?? ""}). ${mine.length ? "Yours: " + mine.join(", ") : ""}` } });
+        sends.push({ user: u, alert: { kind: "event", result: true, game: null, tag, title: `⛳ Final: ${name}`, body: `Winner: ${leader} (${ps[0]?.score ?? ""}). ${mine.length ? "Yours: " + mine.join(", ") : ""}` } });
       }
     }
     next.leader = leader; if (state === "post") next.final = true;
@@ -522,7 +532,7 @@ export function eventAlerts(lg: string, ev: any, prev: any, users: User[]): { se
       const r = order(race);
       for (const u of fans(r.map(personName))) {
         const mine = r.filter((c: any) => likesPerson(u.favs, personName(c))).map((c: any) => `${personName(c)} P${c.order}`);
-        sends.push({ user: u, alert: { kind: "event", game: null, tag, title: `🏁 ${personName(r[0])} wins ${name}`, body: `Yours: ${mine.join(", ")}` } });
+        sends.push({ user: u, alert: { kind: "event", result: true, game: null, tag, title: `🏁 ${personName(r[0])} wins ${name}`, body: `Yours: ${mine.join(", ")}` } });
       }
     }
     if (st(race) === "post") next.final = true;
@@ -541,7 +551,7 @@ export function eventAlerts(lg: string, ev: any, prev: any, users: User[]): { se
       if (now === "post") {
         const w = cs.find((x: any) => x.winner), l = cs.find((x: any) => !x.winner);
         const how = b.status?.result?.displayName ?? b.status?.result?.name ?? "";
-        for (const u of who) sends.push({ user: u, alert: { kind: "event", game: null, tag: `${tag}-${b.id}`,
+        for (const u of who) sends.push({ user: u, alert: { kind: "event", result: true, game: null, tag: `${tag}-${b.id}`,
           title: w ? `🥊 ${personName(w)} def. ${personName(l)}` : `🥊 ${a} vs ${c}: ${b.status?.type?.shortDetail ?? "Final"}`, body: [how, name].filter(Boolean).join(" · ") } });
       }
     }
@@ -1136,7 +1146,7 @@ type Deps = {
 };
 
 export async function run(d: Deps) {
-  const log = { users: 0, phones: 0, games: 0, sent: 0, removed: 0, digests: 0, chat: 0, errors: [] as string[], backup: [] as string[] };
+  const log = { users: 0, phones: 0, games: 0, sent: 0, removed: 0, digests: 0, chat: 0, quiet: 0, errors: [] as string[], backup: [] as string[] };
 
   // People with notifications on, and their phones.
   const { data: subRows, error: e1 } = await d.db.from("subscribers")
@@ -1155,6 +1165,12 @@ export async function run(d: Deps) {
     favs: new Set((r.favorite_teams ?? []).map((f: string) => f.toLowerCase())),
   }));
   log.users = users.length; log.phones = phoneRows?.length ?? 0;
+  const quiet = new Map<string, { tz: string; start: number; end: number }>();
+  {
+    const { data: qRows } = await d.db.from("subscribers").select("id,timezone,quiet_start,quiet_end").eq("quiet_hours", true);
+    for (const r of (qRows ?? []) as any[]) quiet.set(r.id, { tz: r.timezone, start: r.quiet_start, end: r.quiet_end });
+  }
+  const hushed = (userId: string) => isQuiet(quiet.get(userId), d.now);
 
   // Group chat alerts (anyone with a phone registered, whatever their game alerts are).
   const chatOutbox: { userId: string; payload: any; ttl: number }[] = [];
@@ -1172,7 +1188,10 @@ export async function run(d: Deps) {
     }
   };
   const dead: string[] = [];
-  await Promise.all(chatOutbox.map(c => sendTo(c.userId, c.payload, { TTL: c.ttl, urgency: "normal" }, dead)));
+  // Quiet hours: chat and Pick'em reminders wait (they're skipped, not saved); a perfect week still comes through.
+  const chatSend = chatOutbox.filter(c => !hushed(c.userId) || String(c.payload?.tag ?? "").startsWith("pk-perfect"));
+  log.quiet = (log.quiet ?? 0) + chatOutbox.length - chatSend.length;
+  await Promise.all(chatSend.map(c => sendTo(c.userId, c.payload, { TTL: c.ttl, urgency: "normal" }, dead)));
   const removeDead = async () => {
     if (dead.length) {
       await d.db.from("push_subscriptions").delete().in("endpoint", [...new Set(dead)]);
@@ -1301,8 +1320,10 @@ export async function run(d: Deps) {
   const kinds: Record<string, number> = {};   // alerts per type, for the Admin page
   if (chatOutbox.length) kinds.chat = chatOutbox.length;
   for (const { alert } of outbox) kinds[alert.kind] = (kinds[alert.kind] ?? 0) + 1;
-  await Promise.all(outbox.map(({ user, alert }) => sendTo(user.id,
-    { title: alert.title, body: alert.body, tag: alert.tag, url: alert.url || (d.appUrl ? d.appUrl + "#games" : "/") },
+  const sendable = outbox.filter(({ user, alert }) => QUIET_OK.has(alert.kind) || alert.result || !hushed(user.id));
+  log.quiet = (log.quiet ?? 0) + outbox.length - sendable.length;
+  await Promise.all(sendable.map(({ user, alert }) => sendTo(user.id,
+    { title: alert.title, body: alert.body, tag: alert.tag, url: alert.url || alertUrl(d.appUrl, alert) },
     { TTL: ["start", "score", "close", "period", "drama"].includes(alert.kind) ? 1800 : 6 * 3600,
       urgency: ["news", "standings", "tickets", "schedule"].includes(alert.kind) ? "normal" : "high", topic: alert.topic }, dead)));
 
@@ -1327,6 +1348,13 @@ export async function run(d: Deps) {
     await d.db.from("notify_seen").delete().lt("at", new Date(d.now - 60 * 24 * 3600e3).toISOString());
   }
   return log;
+}
+
+// Where tapping an alert goes: a game's own page for game alerts, otherwise the Games tab.
+export function alertUrl(appUrl: string, alert: { game?: { key?: string } | null }): string {
+  if (!appUrl) return "/";
+  const key = alert.game?.key ?? "";
+  return /^[a-z]{2,6}:\d{1,14}$/.test(key) ? `${appUrl}#game/${key}` : `${appUrl}#games`;
 }
 
 // ---- helpers for the slower checks

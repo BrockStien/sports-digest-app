@@ -55,6 +55,7 @@
     notify_highlights: false, notify_milestones: false, notify_drama: false, notify_periods: false,
     notify_news: false, notify_schedule: false, notify_standings: false, notify_tickets: false,
     notify_ticket_price: 75, notify_events: false,
+    quiet_hours: false, quiet_start: 23, quiet_end: 7,   // only finals come through between these hours
   };
   if (PUSH_ON) Object.assign(DEFAULTS, NOTIFY_DEFAULTS);
   const FIELDS = Object.keys(DEFAULTS);
@@ -1137,6 +1138,9 @@
       row.notify_start_minutes = clampInt(d.notify_start_minutes, 5, 180, 30);
       row.notify_digest_hour = clampInt(d.notify_digest_hour, 0, 23, 7);
       row.notify_ticket_price = clampInt(d.notify_ticket_price, 1, 5000, 75);
+      row.quiet_hours = !!d.quiet_hours;
+      row.quiet_start = clampInt(d.quiet_start, 0, 23, 23);
+      row.quiet_end = clampInt(d.quiet_end, 0, 23, 7);
     }
     const btn = document.getElementById("save");
     const label = btn.textContent;
@@ -1184,12 +1188,20 @@
     const minutes = [10, 15, 30, 60, 120].map(m => `<option value="${m}" ${+d.notify_start_minutes === m ? "selected" : ""}>${m < 60 ? m + " min" : m / 60 + " hr"} before</option>`).join("");
     const hours = [5, 6, 7, 8, 9, 10].map(h => `<option value="${h}" ${+d.notify_digest_hour === h ? "selected" : ""}>${h}:00 AM</option>`).join("");
     const preset = alertPreset(d);
+    const hourOpts = sel => Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${+sel === h ? "selected" : ""}>${h === 0 ? "Midnight" : h === 12 ? "Noon" : (h % 12) + (h < 12 ? " AM" : " PM")}</option>`).join("");
     return `
       <div class="card" style="padding:14px" id="phoneBox"><div class="small muted">Checking this phone…</div></div>
       <div class="seg wide alert-presets" role="group" aria-label="Which alerts">
         ${[["essentials", "Essentials"], ["everything", "Everything"], ["custom", "Custom"]].map(([k, l]) => `<button type="button" data-preset="${k}" aria-pressed="${preset === k}">${l}</button>`).join("")}
       </div>
       <p class="hint" id="presetHint">${PRESET_HINT[preset]}</p>
+      <div class="card quiet-card">
+        ${sw("quiet_hours", "🌙 Quiet hours", "Only final scores and the morning summary come through")}
+        <div class="switch-row quiet-times ${d.quiet_hours ? "" : "hidden"}" id="quietTimes"><div class="txt"><div>From</div></div>
+          <select id="quiet_start" aria-label="Quiet hours start">${hourOpts(d.quiet_start)}</select>
+          <span class="muted">to</span>
+          <select id="quiet_end" aria-label="Quiet hours end">${hourOpts(d.quiet_end)}</select></div>
+      </div>
       <details class="custom-alerts" id="customAlerts" ${preset === "custom" ? "open" : ""}><summary>Choose individual alerts</summary>
       <div class="card">
         ${sw("notify_start", "Game starting soon")}
@@ -1245,7 +1257,8 @@
      "notify_highlights", "notify_milestones", "notify_drama", "notify_periods", "notify_news",
      "notify_schedule", "notify_standings", "notify_tickets", "notify_events"].forEach(id =>
       view.querySelector("#" + id).onchange = e => d[id] = e.target.checked);
-    ["notify_start_minutes", "notify_digest_hour", "notify_ticket_price"].forEach(id => view.querySelector("#" + id).onchange = e => d[id] = +e.target.value);
+    ["notify_start_minutes", "notify_digest_hour", "notify_ticket_price", "quiet_start", "quiet_end"].forEach(id => view.querySelector("#" + id).onchange = e => d[id] = +e.target.value);
+    view.querySelector("#quiet_hours").onchange = e => { d.quiet_hours = e.target.checked; view.querySelector("#quietTimes").classList.toggle("hidden", !e.target.checked); };
     const showPreset = () => {
       const p = alertPreset(d);
       view.querySelectorAll("[data-preset]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.preset === p)));
