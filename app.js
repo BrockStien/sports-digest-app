@@ -2181,20 +2181,49 @@
     }
     return pkCalLabel((pk.cal && pk.cal.ymd) || pkWeekStart().ymd);
   }
-  // Seasons: MLB from Feb 1; everything else from Aug 1 (NFL, college, NBA, NHL all start in the fall).
-  function pkSeasonStart(contest, t = Date.now()) {
-    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "numeric" }).formatToParts(new Date(t)).map(x => [x.type, x.value]));
-    const [m, startM] = [+p.month, contest === "mlb" ? 2 : 8];
-    return Date.UTC(m >= startM ? +p.year : +p.year - 1, startM - 1, 1, 6);
+  // Seasons follow each league's dates as ESPN posts them (table league_seasons, refreshed daily). A season runs
+  // until the next one starts. Our Teams and Overall count each pick in its own league's season.
+  let PK_SEASONS = null;   // league -> [{ year, at }] oldest first
+  async function pkLoadSeasons() {
+    if (PK_SEASONS) return;
+    const { data } = await sb.from("league_seasons").select("league,year,starts_at");
+    const m = {};
+    for (const r of data || []) (m[r.league] = m[r.league] || []).push({ year: r.year, at: Date.parse(r.starts_at) });
+    for (const k in m) m[k].sort((a, b) => a.at - b.at);
+    PK_SEASONS = m;
   }
-  // Leaderboard seasons: 0 = this one, -1 = last season, ...
-  const pkSeasonFrom = (contest, off = 0) => { const d = new Date(pkSeasonStart(contest)); d.setUTCFullYear(d.getUTCFullYear() + off); return +d; };
-  function pkSeasonLabel(contest, from) {
-    const y = new Date(from).getUTCFullYear();
-    return ["mlb", "nfl", "cfb"].includes(contest) ? `${y} season` : `${y}–${String((y + 1) % 100).padStart(2, "0")} season`;
+  // Same rule as the database: latest start at or before t; earlier than everything on file, a year at a time;
+  // nothing on file, Feb 1 (MLB, WNBA) or Aug 1 (the rest).
+  function pkSeasonStartOf(lg, t = Date.now()) {
+    const v = (PK_SEASONS || {})[lg] || [], at = v.filter(x => x.at <= t);
+    if (at.length) return at[at.length - 1].at;
+    if (v.length) { const d = new Date(v[0].at); while (+d > t) d.setUTCFullYear(d.getUTCFullYear() - 1); return +d; }
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "numeric" }).formatToParts(new Date(t)).map(x => [x.type, x.value]));
+    const startM = ["mlb", "wnba"].includes(lg) ? 2 : 8;
+    return Date.UTC(+p.month >= startM ? +p.year : +p.year - 1, startM - 1, 1, 6);
+  }
+  const pkSeasonNth = (lg, off = 0) => { let s = pkSeasonStartOf(lg); for (let i = 0; i < -off; i++) s = pkSeasonStartOf(lg, s - 1000); return s; };
+  // The leagues a Pick'em covers (Our Teams: its teams' leagues; Overall: everything the group runs).
+  function pkLeagues(g, contest) {
+    const set = (g && g.pickem) || {};
+    const teamLgs = [...new Set((set.teams || []).map(t => t.league))];
+    if (contest === "teams") return teamLgs.length ? teamLgs : ["nfl"];
+    if (contest === "all") return [...new Set([...(set.leagues || []), ...teamLgs])];
+    return [contest];
+  }
+  // Earliest start among those leagues for that season (used for how far back ‹ goes).
+  const pkSeasonFrom = (g, contest, off = 0) => Math.min(...pkLeagues(g, contest).map(lg => pkSeasonNth(lg, off)));
+  function pkSeasonLabel(contest, off) {
+    if (contest === "teams" || contest === "all") return off === 0 ? "This season" : off === -1 ? "Last season" : `${-off} seasons ago`;
+    const at = pkSeasonNth(contest, off), row = ((PK_SEASONS || {})[contest] || []).find(x => x.at === at);
+    const ey = row ? row.year : null;   // ESPN's year: NBA 2027 = 2026-27
+    const single = ["mlb", "nfl", "cfb", "wnba"].includes(contest);
+    if (ey) return single ? `${ey} season` : `${ey - 1}–${String(ey % 100).padStart(2, "0")} season`;
+    const y = new Date(at).getUTCFullYear();
+    return single ? `${y} season` : `${y}–${String((y + 1) % 100).padStart(2, "0")} season`;
   }
   // How far back the ‹ button goes for Tuesday–Monday weeks: to the start of the season.
-  const pkMinOff = pk => -Math.ceil((pkWeekStart().at - pkSeasonStart(pk.contest)) / (7 * 864e5));
+  const pkMinOff = (g, pk) => -Math.ceil((pkWeekStart().at - pkSeasonFrom(g, pk.contest, 0)) / (7 * 864e5));
   function pkCalLabel(ymd) {
     const f = (t, o) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o }).format(new Date(t));
     const a = Date.parse(ymd + "T12:00:00Z"), b = a + 6 * 864e5;
@@ -2241,17 +2270,28 @@
     const contests = pkContests(g.pickem);
     const overall = pk.contest === "all" && contests.length > 1;   // every Pick'em added together
     if (!overall && !contests.includes(pk.contest)) { pk.contest = contests[0] || ""; pk.at = 0; }
-    document.getElementById("view").innerHTML = `
-      <header class="top sticky-top brand-head"><div><button class="btn link back" id="back">‹ ${state.chatFrom ? fromLabel(state.chatFrom) : "Chat"}</button></div>
+    state.pkGroup = g;
+    const owner = g.my.role === "owner";
+    const title = pk.setup || !pk.contest ? "🏆 Pick'em settings" : overall ? "🏅 Overall" : "🏆 " + esc(pkTitle(pk.contest));
+    const chips = contests.length > 1 ? contests.map(c => `<button type="button" data-contest="${c}" aria-pressed="${!pk.setup && c === pk.contest}">${PK_EMOJI[c] || "🏆"} ${esc(PK_NAME[c] || c)}${(state.pkSum[g.id] || {}).by && state.pkSum[g.id].by[c] ? ` <span class="pk-count">${state.pkSum[g.id].by[c]}</span>` : ""}</button>`).join("")
+        + `<button type="button" data-contest="all" aria-pressed="${!pk.setup && overall}">🏅 Overall</button>` : "";
+    // One pinned block: the navy bar with the title, then which Pick'em, the tabs and the week (‹ ›), so they stay in reach.
+    document.getElementById("view").innerHTML = `<div class="chat-head pk-top">
+      <header class="top static brand-head"><div class="pk-hl"><button class="btn link back" id="back" aria-label="Back">‹</button>
+        <h1 class="pk-title">${title}</h1></div>
         <div class="head-actions"><button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
-          <button type="button" class="pill-btn" id="toChat">💬 ${esc(g.name.length > 14 ? "Chat" : g.name)}</button></div></header>
-      <h1 class="pk-title">${pk.setup || !pk.contest ? "🏆 Pick'em settings" : overall ? "🏅 Overall leaderboard" : "🏆 " + esc(pkTitle(pk.contest))}</h1>
-      ${contests.length > 1 ? `<div class="pk-contests" role="group" aria-label="Which Pick'em">${contests.map(c => `<button type="button" data-contest="${c}" aria-pressed="${!pk.setup && c === pk.contest}">${PK_EMOJI[c] || "🏆"} ${esc(PK_NAME[c] || c)}${(state.pkSum[g.id] || {}).by && state.pkSum[g.id].by[c] ? ` <span class="pk-count">${state.pkSum[g.id].by[c]}</span>` : ""}</button>`).join("")}
-        <button type="button" data-contest="all" aria-pressed="${!pk.setup && overall}">🏅 Overall</button></div>` : ""}
-      ${overall && !pk.setup ? "" : `<div class="seg wide" role="group" aria-label="Pick'em">
-        ${[["picks", "Make picks"], ["results", "Results"], ["board", "Leaderboard"]].map(([k, l]) => `<button data-pv="${k}" aria-pressed="${!pk.setup && pk.view === k}">${l}</button>`).join("")}
-      </div>`}
+          <button type="button" class="pill-btn" id="toChat">💬 Chat</button></div></header>
+      <div class="pk-strip">
+        ${chips || owner ? `<div class="pk-contests" role="group" aria-label="Which Pick'em">${chips}${owner ? `<button type="button" class="pk-gear" id="pkSetup" aria-label="Pick'em settings" aria-pressed="${!!pk.setup}">⚙︎</button>` : ""}</div>` : ""}
+        ${overall && !pk.setup ? "" : `<div class="seg wide" role="group" aria-label="Pick'em">
+          ${[["picks", "Picks"], ["results", "Results"], ["board", "Leaderboard"]].map(([k, l]) => `<button data-pv="${k}" aria-pressed="${!pk.setup && pk.view === k}">${l}</button>`).join("")}
+        </div>`}
+        <div id="pkNav"></div>
+      </div></div>
       <div id="pk"><div class="empty">Loading…</div></div>`;
+    wirePkSwipe(g);
+    const su = document.getElementById("pkSetup");
+    if (su) su.onclick = () => { if (pk.setup) { pk.setup = false; } else { pk.setup = true; } renderPickem(g); window.scrollTo(0, 0); };
     document.getElementById("back").onclick = () => {
       if (state.chatFrom) {   // came from the Pick'em button on the Games tab, or from a chat: go back there
         backToFrom();
@@ -2276,6 +2316,7 @@
     const pk = state.pk;
     const r = document.getElementById("refresh"); if (r) r.classList.add("spin");
     const c = pk.contest;
+    await pkLoadSeasons();
     if (c === "all") {
       const [{ data: rows }, { data: fp }] = await Promise.all([
         sb.rpc("pickem_board_all", { g: g.id, season_off: pk.seasonOff || 0 }),
@@ -2297,7 +2338,7 @@
     const [picks, board, tbs] = await Promise.all([
       sb.from("pickem_picks").select("*").eq("group_id", g.id).eq("contest", c)
         .or(`starts_at.gt.${new Date(Date.now() - 8 * 864e5).toISOString()},period.eq.${period}`).then(x => x.data || []),
-      sb.rpc("pickem_board", { g: g.id, contest: c, period: pk.seasonOff ? "none" : period, season_from: new Date(pkSeasonFrom(c, pk.seasonOff || 0)).toISOString() }).then(x => x.data || []),
+      sb.rpc("pickem_board", { g: g.id, contest: c, period: pk.seasonOff ? "none" : period, season_off: pk.seasonOff || 0 }).then(x => x.data || []),
       sb.from("pickem_tiebreaks").select("*").eq("group_id", g.id).eq("contest", c).eq("period", period).then(x => x.data || []),
     ]);
     if (pk !== state.pk || pk.contest !== c) return;   // switched to another Pick'em while this loaded
@@ -2317,48 +2358,56 @@
       return `<div class="pk-week">
         <button type="button" class="icon-btn" data-wk="${esc(lg)}" data-dir="-1" ${w.week <= 1 ? "disabled" : ""} aria-label="Previous week">‹</button>
         <div class="pk-week-t"><div class="kicker">${esc(LEAGUE[lg].name)}${lg === "cfb" ? " · Top 25 games" : ""}</div><b>${esc(label)}</b>
-          <div class="small muted">${w.games.length} game${w.games.length === 1 ? "" : "s"} · you've picked ${picked}${open ? ` · ${open} still open` : ""}</div></div>
+          <div class="small muted">· ${picked} of ${w.games.length} picked</div></div>
         <button type="button" class="icon-btn" data-wk="${esc(lg)}" data-dir="1" ${w.week >= max ? "disabled" : ""} aria-label="Next week">›</button></div>`;
     }
     if (!pk.cal) return "";
     const off = pk.cal.off, picked = pk.games.filter(gm => mine.has(gm.key)).length, open = pk.games.filter(gm => gm.state === "pre" && +gm.start > Date.now()).length;
     return `<div class="pk-week">
-      <button type="button" class="icon-btn" data-cal="-1" ${off <= pkMinOff(pk) ? "disabled" : ""} aria-label="Previous week">‹</button>
+      <button type="button" class="icon-btn" data-cal="-1" ${off <= pkMinOff(state.pkGroup, pk) ? "disabled" : ""} aria-label="Previous week">‹</button>
       <div class="pk-week-t"><div class="kicker">${off === 0 ? "This week" : off === 1 ? "Next week" : off === -1 ? "Last week" : off < 0 ? `${-off} weeks ago` : `In ${off} weeks`}</div><b>${esc(pkCalLabel(pk.cal.ymd))}</b>
-        <div class="small muted">${pk.games.length} game${pk.games.length === 1 ? "" : "s"} · you've picked ${picked}${open ? ` · ${open} still open` : ""}</div></div>
+        <div class="small muted">· ${picked} of ${pk.games.length} picked</div></div>
       <button type="button" class="icon-btn" data-cal="1" ${off >= 4 ? "disabled" : ""} aria-label="Next week">›</button></div>`;
   }
   // Overall: every Pick'em in the group added together (each pick counts in its own league's season).
+  // Wins (most wins first) or Win % (needs PK_MIN_PICKS decided picks to be ranked, so a 3–0 start can't top it).
+  const PK_MIN_PICKS = 10;
   function paintOverall(g, box) {
-    const pk = state.pk, off = pk.seasonOff || 0, past = off < 0;
-    const y = new Date(pkSeasonFrom("nfl", off)).getUTCFullYear();
-    const rows = past ? pk.board.filter(x => x.sw + x.sl + x.sp > 0) : pk.board;
-    const pct = x => x.sw + x.sl ? Math.round(100 * x.sw / (x.sw + x.sl)) + "%" : "—";
+    const pk = state.pk, off = pk.seasonOff || 0, past = off < 0, byPct = pk.sortPct;
+    const all = past ? pk.board.filter(x => x.sw + x.sl + x.sp > 0) : pk.board;
+    const pctOf = x => x.sw + x.sl ? x.sw / (x.sw + x.sl) : 0;
+    const pct = x => x.sw + x.sl ? Math.round(100 * pctOf(x)) + "%" : "—";
+    const ranked = byPct ? all.filter(x => x.sw + x.sl >= PK_MIN_PICKS).sort((a, b) => pctOf(b) - pctOf(a) || b.sw - a.sw || a.name.localeCompare(b.name)) : all;
+    const waiting = byPct ? all.filter(x => x.sw + x.sl < PK_MIN_PICKS) : [];
     const order = pkContests(g.pickem);
     const breakdown = x => order.filter(c => x.by && x.by[c]).map(c => `${PK_EMOJI[c]} ${x.by[c][0]}–${x.by[c][1]}`).join(" · ");
+    const row = (x, i) => `<tr class="${x.user_id === me() ? "mine" : ""}"><td class="tm"><span class="rk">${i + 1}</span>${i === 0 && x.sw > 0 ? (past ? "🏆 " : "👑 ") : ""}${esc(x.name)}${breakdown(x) ? `<div class="small muted pk-by">${esc(breakdown(x))}</div>` : ""}</td>
+          ${past ? "" : `<td>${x.ww}-${x.wl}</td>`}<td>${byPct ? `${x.sw}-${x.sl}` : `<b>${x.sw}-${x.sl}</b>`}${x.sp ? `-${x.sp}` : ""}</td><td>${byPct ? `<b>${pct(x)}</b>` : pct(x)}</td></tr>`;
     box.innerHTML = `<div class="pk-week">
-        <button type="button" class="icon-btn" data-season="-1" ${(pk.firstPick || Date.now()) >= pkSeasonFrom("nfl", off) ? "disabled" : ""} aria-label="Previous season">‹</button>
-        <div class="pk-week-t"><div class="kicker">${past ? "Final standings" : "All Pick'ems combined"}</div><b>${y}–${String((y + 1) % 100).padStart(2, "0")} season</b></div>
-        <button type="button" class="icon-btn" data-season="1" ${off >= 0 ? "disabled" : ""} aria-label="Next season">›</button></div>` +
-      (rows.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th>${past ? "" : "<th>Week</th>"}<th>Total</th><th>%</th></tr></thead><tbody>
-        ${rows.map((x, i) => `<tr class="${x.user_id === me() ? "mine" : ""}"><td class="tm"><span class="rk">${i + 1}</span>${i === 0 && x.sw > 0 ? (past ? "🏆 " : "👑 ") : ""}${esc(x.name)}${breakdown(x) ? `<div class="small muted pk-by">${esc(breakdown(x))}</div>` : ""}</td>
-          ${past ? "" : `<td>${x.ww}-${x.wl}</td>`}<td><b>${x.sw}-${x.sl}</b>${x.sp ? `-${x.sp}` : ""}</td><td>${pct(x)}</td></tr>`).join("")}
-        </tbody></table></section>
-        <p class="small muted center">Wins from every Pick'em this group runs, added together. Each counts in its own league's season (MLB from Feb 1, the rest from Aug 1).${past ? "" : " Week = this Tuesday to Monday."} Heavy-schedule leagues (NHL, NBA, MLB) add more games, so check % too.</p>`
+        <button type="button" class="icon-btn" data-season="-1" ${(pk.firstPick || Date.now()) >= pkSeasonFrom(g, "all", off) ? "disabled" : ""} aria-label="Previous season">‹</button>
+        <div class="pk-week-t"><div class="kicker">${past ? "Final standings" : "All Pick'ems combined"}</div><b>${esc(pkSeasonLabel("all", off))}</b></div>
+        <button type="button" class="icon-btn" data-season="1" ${off >= 0 ? "disabled" : ""} aria-label="Next season">›</button></div>
+      <div class="seg wide pk-sort" role="group" aria-label="Rank by"><button type="button" data-sort="wins" aria-pressed="${!byPct}">Wins</button><button type="button" data-sort="pct" aria-pressed="${!!byPct}">Win %</button></div>` +
+      (all.length ? `${ranked.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th>${past ? "" : "<th>Week</th>"}<th>Total</th><th>%</th></tr></thead><tbody>
+        ${ranked.map(row).join("")}
+        </tbody></table></section>` : `<div class="empty">Nobody has ${PK_MIN_PICKS} decided picks yet.</div>`}
+        ${waiting.length ? `<p class="small muted center">Not ranked yet (under ${PK_MIN_PICKS} picks): ${waiting.map(x => `${esc(x.name)} ${x.sw}–${x.sl}`).join(", ")}</p>` : ""}
+        <p class="small muted center">Wins from every Pick'em this group runs, added together. Each pick counts in its own league's season, using the league's official dates.${past ? "" : " Week = this Tuesday to Monday."}${byPct ? ` Win % ranks everyone with ${PK_MIN_PICKS}+ decided picks.` : " Heavy-schedule leagues (NHL, NBA, MLB) add more games, so check Win % too."}</p>`
         : `<div class="empty">No picks that season.</div>`);
+    box.querySelectorAll("[data-sort]").forEach(b => b.onclick = () => { pk.sortPct = b.dataset.sort === "pct"; paintOverall(g, box); pkPinNav(box); });
     box.querySelectorAll("[data-season]").forEach(b => b.onclick = async () => {
       pk.seasonOff = Math.min(0, off + +b.dataset.season);
-      box.querySelectorAll("[data-season]").forEach(x => x.disabled = true);
+      document.querySelectorAll("[data-season]").forEach(x => x.disabled = true);
       const { data } = await sb.rpc("pickem_board_all", { g: g.id, season_off: pk.seasonOff });
-      pk.board = data || []; paintOverall(g, box);
+      pk.board = data || []; paintOverall(g, box); pkPinNav(box);
     });
   }
   function wirePkSeason(g, box) {
     const pk = state.pk;
     box.querySelectorAll("[data-season]").forEach(b => b.onclick = async () => {
       pk.seasonOff = Math.min(0, (pk.seasonOff || 0) + +b.dataset.season);
-      box.querySelectorAll("[data-season]").forEach(x => x.disabled = true);
-      const { data } = await sb.rpc("pickem_board", { g: g.id, contest: pk.contest, period: pk.seasonOff ? "none" : pkPeriod(pk), season_from: new Date(pkSeasonFrom(pk.contest, pk.seasonOff)).toISOString() });
+      document.querySelectorAll("[data-season]").forEach(x => x.disabled = true);
+      const { data } = await sb.rpc("pickem_board", { g: g.id, contest: pk.contest, period: pk.seasonOff ? "none" : pkPeriod(pk), season_off: pk.seasonOff });
       pk.board = data || []; paintPickem(g);
     });
   }
@@ -2367,16 +2416,60 @@
     box.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => {
       const lg = b.dataset.wk, w = pk.weekly[lg];
       pk.weekSel = { ...(pk.weekSel || {}), [lg]: { week: w.week + +b.dataset.dir, type: w.type } };
-      pk.at = 0; pk.tbDraft = null; box.querySelectorAll("[data-wk]").forEach(x => x.disabled = true);
+      pk.at = 0; pk.tbDraft = null; document.querySelectorAll("[data-wk]").forEach(x => x.disabled = true);
       loadPickem(g);
     });
     box.querySelectorAll("[data-cal]").forEach(b => b.onclick = () => {
       pk.calOff = (pk.calOff || 0) + +b.dataset.cal; pk.tbDraft = null;
-      pk.at = 0; box.querySelectorAll("[data-cal]").forEach(x => x.disabled = true);
+      pk.at = 0; document.querySelectorAll("[data-cal]").forEach(x => x.disabled = true);
       loadPickem(g);
     });
   }
+  // The week (or season) row ‹ › lives in the pinned bar: paint as before, then move it up there.
+  function pkPinNav(box) {
+    const slot = document.getElementById("pkNav");
+    if (!slot || !box) return;
+    const w = box.querySelector(":scope > .pk-week");
+    slot.replaceChildren(...(w ? [w] : []));
+  }
   function paintPickem(g) {
+    paintPickemBody(g);
+    pkPinNav(document.getElementById("pk"));
+  }
+  // Swipe left / right on the games for next / last week (or season); on the pinned bar, for the next / last tab.
+  function wirePkSwipe(g) {
+    const view = document.getElementById("view");
+    let x0 = 0, y0 = 0, t0 = 0, on = false, inBar = false;
+    view.ontouchstart = e => {
+      const t = e.touches[0], el = e.target;
+      on = e.touches.length === 1 && !el.closest("input, textarea, select, .pk-contests, .brand-head");
+      inBar = !!el.closest(".pk-strip");
+      x0 = t.clientX; y0 = t.clientY; t0 = Date.now();
+    };
+    view.ontouchend = e => {
+      if (!on) return; on = false;
+      const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < 2 * Math.abs(dy) || Date.now() - t0 > 700) return;   // not a clear sideways swipe
+      const dir = dx < 0 ? 1 : -1;   // swipe left = forward
+      const pk = state.pk;
+      if (!pk || pk.setup) return;
+      if (inBar) {
+        const tabs = [...document.querySelectorAll("[data-pv]")], i = tabs.findIndex(b => b.getAttribute("aria-pressed") === "true");
+        const next = tabs[i + dir];
+        if (next) next.click();
+        return;
+      }
+      const btn = document.querySelector(`#pkNav [data-dir="${dir}"], #pkNav [data-cal="${dir}"], #pkNav [data-season="${dir}"]`);
+      if (btn && !btn.disabled) { btn.click(); pkSwipeHint(dir); }
+    };
+  }
+  function pkSwipeHint(dir) {
+    const box = document.getElementById("pk");
+    if (!box) return;
+    box.classList.remove("pk-slide-l", "pk-slide-r"); void box.offsetWidth;
+    box.classList.add(dir > 0 ? "pk-slide-l" : "pk-slide-r");
+  }
+  function paintPickemBody(g) {
     const box = document.getElementById("pk"), pk = state.pk;
     if (!box) return;
     const r = document.getElementById("refresh"); if (r) r.classList.remove("spin");
@@ -2388,29 +2481,27 @@
     const s = state.sub, mine = new Map(), all = new Map();
     for (const p of pk.picks) { const k = `${p.league}:${p.event_id}`; if (p.user_id === me()) mine.set(k, p); all.set(k, [...(all.get(k) || []), p]); }
     const day = d => new Intl.DateTimeFormat("en-US", { timeZone: s.timezone, weekday: "short", month: "short", day: "numeric" }).format(d);
-    const ownerLink = owner ? `<p class="small muted center"><button type="button" class="btn link small" id="pkSetup">⚙ Pick'em settings</button></p>` : "";
+    const ownerLink = "";   // settings: the ⚙︎ button in the pinned bar
     if (pk.contest === "all") return paintOverall(g, box);
     if (pk.view === "board") {
-      const off = pk.seasonOff || 0, from = pkSeasonFrom(pk.contest, off), past = off < 0;
+      const off = pk.seasonOff || 0, from = pkSeasonFrom(g, pk.contest, off), past = off < 0;
       const rows = past ? pk.board.filter(x => x.sw + x.sl + x.sp > 0) : pk.board;
       const nav = `<div class="pk-week">
         <button type="button" class="icon-btn" data-season="-1" ${(pk.firstPick || Date.now()) >= from ? "disabled" : ""} aria-label="Previous season">‹</button>
-        <div class="pk-week-t"><div class="kicker">${past ? "Final standings" : "This season"}</div><b>${esc(pkSeasonLabel(pk.contest, from))}</b></div>
+        <div class="pk-week-t"><div class="kicker">${past ? "Final standings" : "This season"}</div><b>${esc(pkSeasonLabel(pk.contest, off))}</b></div>
         <button type="button" class="icon-btn" data-season="1" ${off >= 0 ? "disabled" : ""} aria-label="Next season">›</button></div>`;
-      const dateF = t => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }).format(new Date(t));
       if (past) {
-        const end = new Date(from); end.setUTCFullYear(end.getUTCFullYear() + 1);
         box.innerHTML = nav + (rows.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th><th>Season</th><th>%</th></tr></thead><tbody>
           ${rows.map((x, i) => `<tr class="${x.user_id === me() ? "mine" : ""}"><td class="tm"><span class="rk">${i + 1}</span>${i === 0 && x.sw > 0 ? "🏆 " : ""}${esc(x.name)}</td>
             <td><b>${x.sw}-${x.sl}</b>${x.sp ? `-${x.sp}` : ""}</td><td>${x.sw + x.sl ? Math.round(100 * x.sw / (x.sw + x.sl)) + "%" : "—"}</td></tr>`).join("")}
-          </tbody></table></section><p class="small muted center">${esc(dateF(from))} to ${esc(dateF(+end - 864e5))}. 🏆 = season champion.</p>` : `<div class="empty">No picks that season.</div>`);
+          </tbody></table></section><p class="small muted center">🏆 = season champion. Seasons follow each league's official dates${pk.contest === "teams" ? ", so each pick counts in its own league's season" : ""}.</p>` : `<div class="empty">No picks that season.</div>`);
         wirePkSeason(g, box);
         return;
       }
       box.innerHTML = nav + (rows.length ? `<section class="card"><table class="stand pk-board"><thead><tr><th class="tm">Player</th><th>Week</th><th>Season</th><th>%</th></tr></thead><tbody>
         ${rows.map((x, i) => `<tr class="${x.user_id === me() ? "mine" : ""}"><td class="tm"><span class="rk">${i + 1}</span>${i === 0 && x.sw > 0 ? "👑 " : ""}${esc(x.name)}</td>
           <td>${x.ww}-${x.wl}</td><td><b>${x.sw}-${x.sl}</b>${x.sp ? `-${x.sp}` : ""}</td><td>${x.sw + x.sl ? Math.round(100 * x.sw / (x.sw + x.sl)) + "%" : "—"}</td></tr>`).join("")}
-        </tbody></table></section><p class="small muted center">${pkWeekly(pk) ? `Week = ${esc((LEAGUE[pk.contest] || {}).name || "")} ${esc(pkPeriodLabel(pk))}, the week shown in Make picks.` : `Week = ${esc(pkCalLabel((pk.cal && pk.cal.ymd) || pkWeekStart().ymd).replace("Week of ", ""))}, the week shown in Make picks (Tuesday to Monday).`} Season = since ${esc(new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }).format(new Date(pkSeasonStart(pk.contest))))}. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`);
+        </tbody></table></section><p class="small muted center">${pkWeekly(pk) ? `Week = ${esc((LEAGUE[pk.contest] || {}).name || "")} ${esc(pkPeriodLabel(pk))}, the week shown in Picks.` : `Week = ${esc(pkCalLabel((pk.cal && pk.cal.ymd) || pkWeekStart().ymd).replace("Week of ", ""))}, the week shown in Picks (Tuesday to Monday).`} Season = ${pk.contest === "teams" ? "each pick counts in its own league's official season" : "the league's official season"}. Results update a couple of hours after each final.</p>${ownerLink}` : `<div class="empty">No picks yet.</div>${ownerLink}`);
       wirePkSeason(g, box);
     } else if (pk.view === "results") {
       // The week on screen (‹ › go back through the whole season).
@@ -2473,13 +2564,13 @@
       else if (pk.cal) blocks.push(pkNavHtml(pk, mine) + (dayList(pk.games) || `<div class="empty">No games this week.${pk.cal.off === 0 ? " Tap › for next week." : ""}</div>`));
       else if (pk.games.length) blocks.push(pk.games.map(gm => card(gm)).join(""));
       blocks.push(pkTiebreakHtml(pk));
-      box.innerHTML = blocks.length ? blocks.join("") + `<p class="small muted center">Tap a team's name to pick it, or its logo for team stats. Picks lock when each game starts, and everyone's picks show once it begins.</p>${ownerLink}`
+      box.innerHTML = blocks.length ? blocks.join("") + `<p class="small muted center">Tap a team's name to pick it, or its logo for team stats. Swipe left or right for next or last week. Picks lock when each game starts, and everyone's picks show once it begins.</p>${ownerLink}`
         : `<div class="empty">No games in the next 7 days.</div>${ownerLink}`;
       wirePkNav(g, box);
       box.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => makePick(g, b.dataset.pick, b.dataset.teamId));
       wireTiebreak(g, box);
     }
-    const su = document.getElementById("pkSetup"); if (su) su.onclick = () => { pk.setup = true; renderPickem(g); window.scrollTo(0, 0); };
+
   }
   // Weekly tiebreaker: total points in the week's last game (Tuesday–Monday). Used only if the week ends in a tie.
   function pkTiebreakGame(pk) {

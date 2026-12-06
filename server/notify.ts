@@ -1099,14 +1099,14 @@ export async function weeklyWinner(d: Deps, gid: string, contest: string, period
   }
   const { data: tb } = await d.db.from("pickem_tiebreaks").select("user_id,guess,actual").eq("group_id", gid).eq("contest", contest).eq("period", period);
   for (const t of (tb ?? []) as any[]) { const x = by.get(t.user_id); if (x) { x.guess = t.guess; x.actual = t.actual; } }
-  // Season (since Aug 1) now and before this week, for the top-3 list.
-  // MLB seasons start Feb 1, every other league Aug 1 (same as the leaderboard).
-  const [sm, back] = contest === "mlb" ? ["02", 31] : ["08", 213];
-  const y = new Date(d.now - back * 86400e3).getUTCFullYear();
-  const { data: season } = await d.db.from("pickem_picks").select("user_id,result,starts_at,period").eq("group_id", gid).eq("contest", contest)
-    .gte("starts_at", `${y}-${sm}-01T06:00:00Z`).in("result", ["win", "loss"]);
+  // This season now and before this week, for the top-3 list. Each pick counts in its own league's season
+  // (ESPN's dates, same as the leaderboard), so an Our Teams Twins pick follows the MLB season.
+  const starts = await seasonStarts(d);
+  const { data: season } = await d.db.from("pickem_picks").select("user_id,result,starts_at,period,league").eq("group_id", gid).eq("contest", contest)
+    .gte("starts_at", new Date(d.now - 420 * 86400e3).toISOString()).in("result", ["win", "loss"]);
   const sNow = new Map<string, { user_id: string; w: number; l: number }>(), sBefore = new Map<string, number>();
   for (const r of (season ?? []) as any[]) {
+    if (seasonStartOf(starts, r.league, Date.parse(r.starts_at)) !== seasonStartOf(starts, r.league, d.now)) continue;   // an earlier season
     const x = sNow.get(r.user_id) ?? { user_id: r.user_id, w: 0, l: 0 };
     r.result === "win" ? x.w++ : x.l++;
     sNow.set(r.user_id, x);
@@ -1146,7 +1146,7 @@ type Deps = {
 };
 
 export async function run(d: Deps) {
-  const log = { users: 0, phones: 0, games: 0, sent: 0, removed: 0, digests: 0, chat: 0, quiet: 0, errors: [] as string[], backup: [] as string[] };
+  const log = { users: 0, phones: 0, games: 0, sent: 0, removed: 0, digests: 0, chat: 0, quiet: 0, seasons: 0, errors: [] as string[], backup: [] as string[] };
 
   // People with notifications on, and their phones.
   const { data: subRows, error: e1 } = await d.db.from("subscribers")
@@ -1341,6 +1341,10 @@ export async function run(d: Deps) {
   if (Object.keys(kinds).length) {
     try { await d.db.rpc("bump_notify_stats", { d: localParts("America/Chicago", d.now).date, counts: kinds }); } catch { /* stats are optional */ }
   }
+  // Once a day (4:07 AM Central): each league's season dates as ESPN posts them, for Pick'em seasons.
+  if (new Date(d.now).getUTCMinutes() === 7 && new Date(d.now).getUTCHours() === 10) {
+    try { log.seasons = await seasonsRun(d); } catch (err) { log.errors.push("seasons: " + err); }
+  }
   // Tidy up old bookkeeping now and then.
   if (new Date(d.now).getUTCMinutes() === 7) {
     await d.db.from("notify_games").delete().lt("updated_at", new Date(d.now - 3 * 24 * 3600e3).toISOString());
@@ -1359,6 +1363,45 @@ export function alertUrl(appUrl: string, alert: { game?: { key?: string } | null
 
 // ---- helpers for the slower checks
 type Out = { user: User; alert: Alert }[];
+// ---- Season dates (table league_seasons; the Pick'em leaderboards count each pick in its league's season)
+export const SEASON_PATHS: Record<string, string> = { nfl: "football/nfl", cfb: "football/college-football", nba: "basketball/nba",
+  cbb: "basketball/mens-college-basketball", nhl: "hockey/nhl", mlb: "baseball/mlb", wnba: "basketball/wnba" };
+// The season a scoreboard belongs to: ESPN's year and its start and end (preseason through the finals).
+export function parseSeason(league: string, j: any): { league: string; year: number; starts_at: string; ends_at: string } | null {
+  const s = j?.leagues?.[0]?.season, y = Number(s?.year);
+  const a = Date.parse(s?.startDate ?? ""), b = Date.parse(s?.endDate ?? "");
+  if (!Number.isInteger(y) || y < 2000 || !(a < b) || b - a > 400 * 864e5) return null;   // odd data: keep what's on file
+  return { league, year: y, starts_at: new Date(a).toISOString(), ends_at: new Date(b).toISOString() };
+}
+// Season starts on file, by league (for the same rule as the database's league_season_start).
+async function seasonStarts(d: Deps): Promise<Map<string, number[]>> {
+  const { data } = await d.db.from("league_seasons").select("league,starts_at");
+  const m = new Map<string, number[]>();
+  for (const r of (data ?? []) as any[]) m.set(r.league, [...(m.get(r.league) ?? []), Date.parse(r.starts_at)]);
+  for (const v of m.values()) v.sort((a, b) => a - b);
+  return m;
+}
+// Start of the season a moment falls in: the latest start on file at or before it; earlier than everything on file,
+// step back a year at a time; nothing on file, Feb 1 (MLB, WNBA) or Aug 1 (the rest), Central time.
+export function seasonStartOf(starts: Map<string, number[]>, league: string, t: number): number {
+  const v = starts.get(league) ?? [];
+  const at = v.filter(x => x <= t);
+  if (at.length) return at[at.length - 1];
+  if (v.length) { const s = new Date(v[0]); while (+s > t) s.setUTCFullYear(s.getUTCFullYear() - 1); return +s; }
+  const p = localParts("America/Chicago", t), m = ["mlb", "wnba"].includes(league) ? 2 : 8;
+  const y = +p.date.slice(0, 4) - (+p.date.slice(5, 7) < m ? 1 : 0);
+  return Date.parse(`${y}-${String(m).padStart(2, "0")}-01T06:00:00Z`);
+}
+async function seasonsRun(d: Deps): Promise<number> {
+  const rows = (await Promise.all(Object.entries(SEASON_PATHS).map(([lg, path]) =>
+    d.fetchJSON(`${ESPN}/${path}/scoreboard`).then(j => parseSeason(lg, j)).catch(() => null)))).filter(Boolean) as any[];
+  if (rows.length) {
+    const { error } = await d.db.from("league_seasons").upsert(rows.map(r => ({ ...r, updated_at: new Date(d.now).toISOString() })));
+    if (error) throw new Error(error.message);
+  }
+  return rows.length;
+}
+
 async function seenGet(d: Deps, keys: string[]): Promise<Map<string, string>> {
   const m = new Map<string, string>();
   for (let i = 0; i < keys.length; i += 200) {

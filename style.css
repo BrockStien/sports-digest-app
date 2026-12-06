@@ -807,3 +807,27 @@ body.hdr-hide #view .chat-head .brand-head { box-shadow: 0 3px 0 var(--brand-blu
 .quiet-times { gap: 8px; }
 .quiet-times .txt { flex: none; }
 .quiet-times select { width: auto; flex: 1 1 0; min-width: 0; max-width: 140px; }
+
+/* Pick'em: one pinned block (navy title bar, which Pick'em, tabs, week ‹ ›) */
+#view .pk-top { margin-bottom: 6px; }
+#view .pk-top .brand-head { padding-top: 10px; padding-bottom: 10px; }
+#view .pk-hl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#view .pk-hl .back { font-size: 26px; line-height: 1; padding: 0 6px 0 0; }
+#view .pk-top .pk-title { margin: 0; font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#view .pk-strip { padding: 10px 0 2px; border-bottom: 1px solid var(--rule); }
+#view .pk-strip .pk-contests { flex-wrap: nowrap; overflow-x: auto; margin: 0 0 8px; gap: 6px; }
+#view .pk-strip .pk-contests button { padding: 4px 11px; font-size: 13px; }
+#view .pk-strip .pk-gear { margin-left: auto; padding: 4px 10px; }
+#view .pk-strip .seg.wide { margin: 0 0 6px; }
+#view .pk-strip .seg.wide button { padding: 6px 0; font-size: 13px; }
+#view .pk-strip .pk-week { margin: 0 0 6px; gap: 6px; }
+#view .pk-strip .pk-week-t .kicker { display: none; }
+#view .pk-strip .pk-week-t b { font-size: 16px; }
+#view .pk-strip .pk-week-t .small { display: inline; margin-left: 4px; }
+#view .pk-strip .pk-week .icon-btn { width: 32px; height: 32px; font-size: 20px; }
+#pk.pk-slide-l { animation: pkSlideL .22s ease-out; }
+#pk.pk-slide-r { animation: pkSlideR .22s ease-out; }
+@keyframes pkSlideL { from { transform: translateX(24px); opacity: .4; } to { transform: none; opacity: 1; } }
+@keyframes pkSlideR { from { transform: translateX(-24px); opacity: .4; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #pk.pk-slide-l, #pk.pk-slide-r { animation: none; } }
+.pk-sort { margin: 0 0 10px; }
