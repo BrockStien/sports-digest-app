@@ -41,6 +41,50 @@
     if (state.tab === "today" && state.day === off) paintToday(); else paintRefresh();
   }
 
+  // ---- Weekly team recap: Monday to Wednesday at the top of Today, how each of your teams did last week
+  // (Monday to Sunday in your time zone). Uses the team schedules the Schedule tab loads.
+  function recapWeek(tz, now = Date.now()) {
+    const ymd = t => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(t));
+    const dow = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(new Date(now)));
+    const mon = Date.parse(ymd(now) + "T12:00:00Z") - (dow + 7) * 864e5, sun = mon + 6 * 864e5;
+    const iso = t => new Date(t).toISOString().slice(0, 10);
+    const f = (t, o) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o }).format(new Date(t));
+    const label = `${f(mon, { month: "short", day: "numeric" })} – ${f(sun, new Date(mon).getUTCMonth() === new Date(sun).getUTCMonth() ? { day: "numeric" } : { month: "short", day: "numeric" })}`;
+    return { show: dow >= 0 && dow <= 2, from: iso(mon), to: iso(sun), ymd, label };
+  }
+  // One team's week: record (NHL overtime / shootout losses as W–L–OT, ties as W–L–T) and each result.
+  function recapTeam(t, info, wk) {
+    const all = (info && info.games) || [];
+    const games = all.filter(g => g.state === "post" && !g.postponed && wk.ymd(g.start) >= wk.from && wk.ymd(g.start) <= wk.to);
+    if (!games.length) return { n: 0, rec: all.some(g => g.state !== "post" && !g.postponed) ? "No games" : "Off season", res: [] };
+    let w = 0, l = 0, ot = 0, tie = 0;
+    const res = games.map(g => {
+      const mine = g.home.id === t.id ? g.home : g.away, o = mine === g.home ? g.away : g.home;
+      const r = mine.winner ? "W" : o.winner ? "L" : (+mine.score > +o.score ? "W" : +mine.score < +o.score ? "L" : "T");
+      if (r === "W") w++; else if (r === "T") tie++; else if (t.league === "nhl" && /OT|SO/i.test(g.detail || "")) ot++; else l++;
+      const xt = (/\b(SO|OT)\b/i.exec(g.detail || "") || [])[1];   // "Final/OT", "Final/SO", "Final/2OT"
+      return { r, text: `${r} ${mine.score}–${o.score}${xt ? " " + xt.toUpperCase() : ""} ${mine === g.home ? "vs" : "@"} ${o.abbr || o.name}`, key: g.key };
+    });
+    const extra = ot ? `–${ot}` : tie ? `–${tie}` : "";
+    return { n: games.length, rec: `${w}–${l}${extra}`, res };
+  }
+  function paintRecap() {
+    const el = document.getElementById("recap");
+    if (!el) return;
+    const s = state.sub, sc = state.sched, wk = recapWeek(s.timezone);
+    if (!wk.show || state.day !== 0 || !s.favorite_teams.length) { el.innerHTML = ""; return; }
+    if (!sc.at || Date.now() - sc.at > 30 * 60e3) { if (!sc.loading) loadSchedules(); if (!sc.at) { el.innerHTML = ""; return; } }
+    const rows = (sc.mine || []).map(t => ({ t, x: recapTeam(t, sc.teams[`${t.league}:${t.id}`], wk) }))
+      .sort((a, b) => (b.x.n > 0) - (a.x.n > 0));
+    if (!rows.some(r => r.x.n)) { el.innerHTML = ""; return; }   // nobody played: no card
+    el.innerHTML = `<section class="card recap"><div class="card-head"><span>📅 Last week</span><span class="small muted">${esc(wk.label)}</span></div>
+      ${rows.map(({ t, x }) => `<div class="row recap-row" data-team="${esc(t.league)}:${esc(t.id)}" role="button" tabindex="0">
+        ${t.logo ? `<img class="logo" src="${esc(t.logo)}" alt="" loading="lazy">` : `<span class="logo"></span>`}
+        <div class="recap-t"><b>${esc(t.name)}</b>${x.res.length ? `<div class="small muted recap-g">${x.res.map(r => `<span class="${r.r === "W" ? "w" : r.r === "L" ? "l" : ""}">${esc(r.text)}</span>`).join(" · ")}</div>` : ""}</div>
+        <span class="recap-rec ${x.n ? "" : "muted small"}">${esc(x.rec)}</span></div>`).join("")}
+    </section>`;
+  }
+
   function renderToday() {
     const s = state.sub;
     const hasFavs = s.favorite_teams.length > 0;
@@ -64,7 +108,9 @@
       </div>
       </div>
       ${hasFavs ? "" : addFavsBox("Pick your favorite teams to see their games first, with tickets and alerts.")}
+      <div id="recap"></div>
       <div id="games"><div class="empty">Loading games…</div></div>`;
+    paintRecap();
     document.getElementById("refresh").onclick = () => loadDay(state.day);
     refreshPkBanner();
     document.querySelectorAll("[data-day]").forEach(b => b.onclick = () => {
@@ -341,6 +387,7 @@
     } finally { sc.loading = false; }
     sc.at = Date.now();
     if (state.tab === "sched") paintSched(); else paintSchedRefresh();
+    if (state.tab === "today") paintRecap();
   }
 
   async function loadStandings() {

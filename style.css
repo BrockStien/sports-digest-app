@@ -828,3 +828,13 @@ body.hdr-hide #view .chat-head .brand-head { box-shadow: 0 3px 0 var(--brand-blu
 #pk { touch-action: pan-y; will-change: transform; }   /* sideways drags are ours (week swipe), up/down scrolls */
 #view { overflow-x: clip; }
 .pk-sort { margin: 0 0 10px; }
+
+/* Games tab: weekly team recap (Mon–Wed) */
+.recap .recap-row { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.recap .recap-row .logo { width: 26px; height: 26px; flex: none; object-fit: contain; }
+.recap .recap-t { flex: 1; min-width: 0; }
+.recap .recap-g { margin-top: 2px; line-height: 1.4; }
+.recap .recap-g .w { color: #1f9d55; }
+.recap .recap-g .l { color: #d92d20; }
+.recap .recap-rec { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.recap .recap-g span { white-space: nowrap; }
