@@ -869,6 +869,50 @@ export function weekPost(rows: WeekRow[], names: Map<string, string>, label: str
   }) : undefined;
   return { kind: "week", title: `🏆 ${label} winner${top.length > 1 ? "s" : ""}`, body, lines, action: "board" };
 }
+// ---- Perfect week: picked every game that counted and got them all right.
+const evOff = (e: any) => /POSTPONED|CANCELED|CANCELLED/.test((e.competitions?.[0]?.status?.type ?? e.status?.type ?? {}).name ?? "");
+const evRanked = (e: any) => (e.competitions?.[0]?.competitors ?? []).some((c: any) => c?.curatedRank?.current && c.curatedRank.current <= 25);
+// The games a Pick'em week offered (same rules as the app's pick list): no postponed games;
+// college football and basketball only when a ranked team plays; optionally only games inside [from, until).
+export function eligibleFrom(evs: any[], contest: string, from?: number, until?: number): Set<string> {
+  const rankedOnly = contest === "cfb" || contest === "cbb";
+  return new Set(evs.filter(e => {
+    if (evOff(e) || (rankedOnly && !evRanked(e))) return false;
+    const t = Date.parse(e.date);
+    return from == null || (t >= from && t < (until as number));
+  }).map(e => String(e.id)));
+}
+export function perfectUsers(rows: { user_id: string; event_id: string; result: string | null }[], eligible: Set<string>): { user_id: string; n: number }[] {
+  if (!eligible.size) return [];
+  const by = new Map<string, { wins: Set<string>; bad: number }>();
+  for (const r of rows) {
+    const x = by.get(r.user_id) ?? { wins: new Set<string>(), bad: 0 };
+    if (r.result === "win") x.wins.add(String(r.event_id)); else if (r.result === "loss") x.bad++;
+    by.set(r.user_id, x);
+  }
+  return [...by.entries()].filter(([, x]) => !x.bad && [...eligible].every(id => x.wins.has(id))).map(([user_id]) => ({ user_id, n: eligible.size }));
+}
+// Calendar weeks (NBA, NHL, MLB, college hoops, Our Teams): look the week's games up again.
+async function eligibleCalendar(d: Deps, pickem: any, contest: string, from: number): Promise<Set<string>> {
+  const until = from + 7 * 864e5, evs: any[] = [];
+  if (contest === "teams") {
+    for (const t of (pickem?.teams ?? []) as any[]) {
+      const L = LEAGUES[t.league]; if (!L) continue;
+      const j = await d.fetchJSON(`${ESPN}/${L.path}/teams/${t.id}/schedule`);
+      evs.push(...(j?.events ?? []));
+    }
+    const ids = eligibleFrom(evs, "teams", from, until);
+    return ids;
+  }
+  const L = LEAGUES[contest];
+  for (let i = 0; i <= 7; i++) {
+    const ymd = localParts("America/Chicago", from + 6 * 3600e3 + i * 864e5).ymd;
+    const j = await d.fetchJSON(`${ESPN}/${L.path}/scoreboard?${new URLSearchParams({ ...(L.params ?? {}), dates: ymd })}`);
+    evs.push(...(j?.events ?? []));
+  }
+  return eligibleFrom(evs, contest, from, until);
+}
+
 const chicagoDay = (ymd: string) => Date.parse(`${ymd}T12:00:00Z`);   // only for labels
 export function weekLabel(startYmd: string) {
   const s = new Date(chicagoDay(startYmd)), e = new Date(chicagoDay(startYmd) + 6 * 86400e3);
@@ -968,7 +1012,7 @@ async function postToGroup(d: Deps, gid: string, post: Post) {
   if (error) throw new Error(error.message);
 }
 
-async function socialRun(d: Deps, log: any) {
+async function socialRun(d: Deps, log: any, outbox: { userId: string; payload: any; ttl: number }[] = []) {
   // 1) Games that started in the last 15 minutes: one "picks locked" post per group.
   const { data: fresh, error } = await d.db.from("pickem_picks").select("group_id,user_id,contest,league,event_id,team_id,team_name,matchup,starts_at")
     .gt("starts_at", new Date(d.now - 15 * 60e3).toISOString()).lte("starts_at", new Date(d.now).toISOString()).limit(2000);
@@ -1014,7 +1058,7 @@ async function socialRun(d: Deps, log: any) {
         const over = evs.length > 0 && evs.every(e => { const st = e.competitions?.[0]?.status?.type ?? e.status?.type ?? {}; return st.state === "post" || /POSTPONED|CANCELED/.test(st.name ?? ""); });
         if (!over) continue;
         const first = Math.min(...evs.map(e => Date.parse(e.date)).filter(Number.isFinite));
-        if (await weeklyWinner(d, g.id, contest, period, officialLabel(contest, type, week), first, log)) await seenSet(d, [{ key, value: "1" }]);
+        if (await weeklyWinner(d, g.id, contest, period, officialLabel(contest, type, week), first, log, false, outbox, async () => eligibleFrom(evs, contest))) await seenSet(d, [{ key, value: "1" }]);
       }
     }
   }
@@ -1024,13 +1068,17 @@ async function socialRun(d: Deps, log: any) {
   for (const g of live) for (const contest of contestsOf(g.pickem).filter(c => !OFFICIAL_WEEKS[c])) {
     const key = `pk:week:${g.id}:${contest}:${prevAt.ymd}`;
     if ((await seenGet(d, [key])).has(key)) continue;
-    if (await weeklyWinner(d, g.id, contest, prevAt.ymd, weekLabel(prevAt.ymd), prevAt.at, log, hrs >= 36)) await seenSet(d, [{ key, value: "1" }]);
+    const eligible = async () => {   // only looked up once the post is going out
+      try { return await eligibleCalendar(d, g.pickem, contest, prevAt.at); } catch (err) { log.errors.push(`pickem perfect ${contest}: ${err}`); return null; }
+    };
+    if (await weeklyWinner(d, g.id, contest, prevAt.ymd, weekLabel(prevAt.ymd), prevAt.at, log, hrs >= 36, outbox, eligible)) await seenSet(d, [{ key, value: "1" }]);
   }
 }
 
 // Post one Pick'em's winner for one week (period). Returns false to try again later (finals not graded yet).
-async function weeklyWinner(d: Deps, gid: string, contest: string, period: string, label: string, weekStartAt: number, log: any, force = false): Promise<boolean> {
-  const { data: wk } = await d.db.from("pickem_picks").select("user_id,result").eq("group_id", gid).eq("contest", contest).eq("period", period);
+export async function weeklyWinner(d: Deps, gid: string, contest: string, period: string, label: string, weekStartAt: number, log: any, force = false,
+  outbox: { userId: string; payload: any; ttl: number }[] = [], getEligible: (() => Promise<Set<string> | null>) | null = null): Promise<boolean> {
+  const { data: wk } = await d.db.from("pickem_picks").select("user_id,result,event_id").eq("group_id", gid).eq("contest", contest).eq("period", period);
   const rows = (wk ?? []) as any[];
   if (rows.some(r => r.result == null) && !force) return false;   // wait for the last finals to be graded
   const by = new Map<string, WeekRow>();
@@ -1054,8 +1102,27 @@ async function weeklyWinner(d: Deps, gid: string, contest: string, period: strin
     sNow.set(r.user_id, x);
     if (r.result === "win" && r.period !== period && Date.parse(r.starts_at) < weekStartAt) sBefore.set(r.user_id, (sBefore.get(r.user_id) ?? 0) + 1);
   }
-  const post = forContest(weekPost([...by.values()], await memberNames(d, gid), label, sBefore, [...sNow.values()]), contest);
+  const names = await memberNames(d, gid);
+  const post = forContest(weekPost([...by.values()], names, label, sBefore, [...sNow.values()]), contest);
+  // Perfect week: a 🎯 line in the group's post and a phone alert to each person who went perfect.
+  const eligible = getEligible ? await getEligible() : null;
+  const perfect = eligible ? perfectUsers(rows, eligible) : [];
+  if (post && perfect.length) {
+    const who = joinNames(perfect.map(p => first(names.get(p.user_id) ?? "")));
+    post.body = perfect.length === 1
+      ? `🎯 ${who} went ${perfect[0].n}–0, a perfect week!`
+      : `${post.body} 🎯 Perfect weeks for ${who} (${perfect[0].n}–0)!`;
+  }
   if (post) { await postToGroup(d, gid, post); log.pkPosts = (log.pkPosts ?? 0) + 1; }
+  if (perfect.length) {
+    const { data: grp } = await d.db.from("groups").select("name").eq("id", gid).maybeSingle();
+    for (const p of perfect) {
+      outbox.push({ userId: p.user_id, ttl: 24 * 3600, payload: {
+        title: "🎯 Perfect week!", body: `You went ${p.n}–0 in ${CONTEST_NAME[contest] ?? "Pick'em"} Pick'em, ${label}${grp?.name ? ` (${grp.name})` : ""}.`,
+        tag: `pk-perfect-${gid}-${contest}-${period}`, url: `${d.appUrl}#chat/${gid}/pickem/${contest}` } });
+    }
+    log.pkPerfect = (log.pkPerfect ?? 0) + perfect.length;
+  }
   return true;
 }
 
@@ -1093,7 +1160,7 @@ export async function run(d: Deps) {
   const chatOutbox: { userId: string; payload: any; ttl: number }[] = [];
   try { await chatRun(d, phones, log, chatOutbox); } catch (err) { log.errors.push("chat: " + err); }
   if (new Date(d.now).getUTCMinutes() % 5 === 2) { try { await pickemRun(d, log); } catch (err) { log.errors.push("pickem: " + err); } }
-  try { await socialRun(d, log); } catch (err) { log.errors.push("pickem posts: " + err); }
+  try { await socialRun(d, log, chatOutbox); } catch (err) { log.errors.push("pickem posts: " + err); }
   if (new Date(d.now).getUTCMinutes() % 5 === 4) { try { await remindRun(d, phones, chatOutbox, log); } catch (err) { log.errors.push("pickem reminders: " + err); } }
   const sendTo = async (userId: string, payload: any, opts: { TTL: number; urgency: string; topic?: string }, dead: string[]) => {
     for (const ph of phones.get(userId) ?? []) {
