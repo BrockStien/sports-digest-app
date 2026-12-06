@@ -245,7 +245,7 @@ async function menu() {
 // ------------------------------------------------------------ data
 // ESPN turns away requests that don't look like a web browser, so identify as Safari.
 const BROWSER_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
-async function getJSON(url) {
+async function fetchJSON(url) {
   const req = new Request(url);
   req.timeoutInterval = 15;
   req.headers = { Accept: "application/json", "User-Agent": BROWSER_UA };
@@ -254,6 +254,22 @@ async function getJSON(url) {
   const code = req.response ? req.response.statusCode : 0;
   if (code >= 400 || !json) throw new Error(`ESPN said ${code || "no response"}`);
   return json;
+}
+// ESPN blocks some phones and networks ("Access Denied", e.g. with iCloud Private Relay).
+// Then ask the Sports Digest "espn" server function, which fetches the same address, and keep using it for 6 hours.
+const ESPN_HOST = /^https:\/\/site(\.web)?\.api\.espn\.com\//;
+const VIA_KEY = "sportsdigest.espnVia";
+function viaServer() { try { return Keychain.contains(VIA_KEY) && Number(Keychain.get(VIA_KEY)) > Date.now(); } catch (e) { return false; } }
+function rememberVia() { try { Keychain.set(VIA_KEY, String(Date.now() + 6 * 3600e3)); } catch (e) { /* fine */ } }
+async function getJSON(url) {
+  if (!ESPN_HOST.test(url) || !SUPABASE_URL) return fetchJSON(url);
+  const backup = () => fetchJSON(`${SUPABASE_URL.replace(/\/$/, "")}/functions/v1/espn?url=${encodeURIComponent(url)}`);
+  if (viaServer()) { try { return await backup(); } catch (e) { return fetchJSON(url); } }
+  try { return await fetchJSON(url); }
+  catch (e) {
+    try { const d = await backup(); rememberVia(); return d; }
+    catch (e2) { throw e; }
+  }
 }
 
 function scoreOf(c) {
