@@ -2,7 +2,7 @@
 // Shows your teams' games: live scores, today's start times, recent finals and what's next.
 // During a game: a live scoreboard (situation, last play, chance to win). Works on the home screen and lock screen.
 // It updates itself: once a day it checks the app for a newer version of this script.
-const WIDGET_VERSION = 3;
+const WIDGET_VERSION = 4;
 
 // ========================= YOUR SETTINGS =========================
 // Your Sports Digest account. Paste the same two values as the app's config.js.
@@ -523,8 +523,9 @@ function header(w, data, size = 11) {
   const t = h.addText("SPORTS DIGEST");
   t.font = Font.boldSystemFont(size); t.textColor = ACCENT;
   h.addSpacer();
-  const u = h.addText(ACCOUNT.state === "expired" ? "Tap to sign in" : data.offline ? "Offline" : fmtDate(new Date(data.at), "h:mm a"));
-  u.font = Font.systemFont(size - 1); u.textColor = ACCOUNT.state === "expired" ? RED : MUTED;
+  if (ACCOUNT.state === "expired") {
+    const u = h.addText("Tap to sign in"); u.font = Font.systemFont(size - 1); u.textColor = RED;
+  } else refreshTag(h, data, size - 1, data.offline ? "Offline" : "");
 }
 
 async function teamLine(stack, t, g, logoSize, fontSize, showScore) {
@@ -591,6 +592,15 @@ function emptyMessage(w, data) {
     : ACCOUNT.favCount ? "Your favorites are golfers, drivers or fighters; the widget shows team games."
     : ACCOUNT.state !== "off" ? "Add favorite teams in the app's My Teams screen." : "Add your teams at the top of the script.");
   t.font = Font.systemFont(13); t.textColor = MUTED;
+}
+
+// "↻ 10:42 PM": tap to fetch fresh scores (opens Scriptable; iPhone decides when the home screen redraws).
+// Works on medium and large widgets; small and Lock Screen widgets have only one tap target.
+const REFRESH_URL = () => URLScheme.forRunningScript() + "?refresh=1";
+function refreshTag(stack, data, size, prefix) {
+  const r = stack.addStack(); r.url = REFRESH_URL();
+  const t = r.addText(`↻ ${prefix ? prefix + " · " : ""}${fmtDate(new Date(data.at), "h:mm a")}`);
+  t.font = Font.systemFont(size); t.textColor = MUTED; t.lineLimit = 1;
 }
 
 // ------------------------------------------------------------ live layouts
@@ -670,7 +680,9 @@ async function mediumLive(w, live, data) {
     row.addSpacer(16);
     liveColumn(row.addStack(), live[1], true);
     w.addSpacer();
-    if (live.length > 2) small(w, `+${live.length - 2} more live`, 10);
+    const foot = w.addStack(); foot.layoutHorizontally();
+    if (live.length > 2) small(foot, `+${live.length - 2} more live`, 10);
+    foot.addSpacer(); refreshTag(foot, data, 10);
     return;
   }
   const g = live[0];
@@ -679,7 +691,7 @@ async function mediumLive(w, live, data) {
   const right = row.addStack(); right.layoutVertically(); right.url = gameUrl(g);
   lastPlayPanel(right, g, 12, 4);
   right.addSpacer(6);
-  small(right, "Updated " + fmtDate(new Date(data.at), "h:mm a"), 10);
+  refreshTag(right, data, 10, "Updated");
   w.addSpacer();
 }
 
@@ -845,7 +857,8 @@ const QP = (typeof args !== "undefined" && args.queryParameters) ? args.queryPar
 const switching = !config.runsInWidget && !!QP.switch;
 if (switching) await switchGame();
 // Inside the Scriptable app, show the sign-in menu first.
-const proceed = switching ? false : config.runsInWidget ? true : await menu();
+const refreshing = !config.runsInWidget && !!QP.refresh;   // tapped "↻" on the widget: just fetch fresh scores
+const proceed = switching ? false : (config.runsInWidget || refreshing) ? true : await menu();
 
 if (proceed) {
   if (param) {
@@ -858,7 +871,7 @@ if (proceed) {
   const data = await loadAll();
   const family = config.widgetFamily || "medium";
   // Inside the Scriptable app: say plainly what's wrong, if anything.
-  if (!config.runsInWidget) {
+  if (!config.runsInWidget && !refreshing) {
     const problems = [];
     if (ACCOUNT.error) problems.push(`Loading your teams failed: ${ACCOUNT.error}`);
     if (ACCOUNT.state === "ok" && ACCOUNT.favCount && !TEAMS.length) problems.push("None of your favorites matched a team. In the app's My Teams, pick teams from the dropdowns.");
