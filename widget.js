@@ -2,7 +2,7 @@
 // Shows your teams' games: live scores, today's start times, recent finals and what's next.
 // During a game: a live scoreboard (situation, last play, chance to win). Works on the home screen and lock screen.
 // It updates itself: every few hours it checks the app for a newer version of this script.
-const WIDGET_VERSION = 4;
+const WIDGET_VERSION = 5;
 
 // ========================= YOUR SETTINGS =========================
 // Your Sports Digest account. Paste the same two values as the app's config.js.
@@ -727,8 +727,12 @@ function countdown(w, g) {
   w.addSpacer(3);
   const m = w.addText(`${g.away.name} @ ${g.home.name}`); m.font = Font.boldSystemFont(15); m.textColor = INK; m.lineLimit = 2; m.minimumScaleFactor = 0.7;
   w.addSpacer(4);
-  if (!g.tbd) { const d = w.addDate(new Date(g.date)); d.applyRelativeStyle(); d.font = Font.heavySystemFont(22); d.textColor = INK; d.minimumScaleFactor = 0.6; }
-  small(w, [whenText(g), g.tv].filter(Boolean).join(" · "), 10);
+  // iOS's countdown keeps running after kickoff (it would count up if iOS doesn't redraw the widget in time),
+  // so in the last hour show the start time instead of a countdown.
+  const soon = new Date(g.date) - Date.now() < HOUR;
+  if (!g.tbd && !soon) { const d = w.addDate(new Date(g.date)); d.applyRelativeStyle(); d.font = Font.heavySystemFont(22); d.textColor = INK; d.minimumScaleFactor = 0.6; }
+  if (!g.tbd && soon) { const t = w.addText(fmtDate(new Date(g.date), "h:mm a")); t.font = Font.heavySystemFont(22); t.textColor = INK; t.minimumScaleFactor = 0.6; }
+  small(w, [soon && !g.tbd ? "Starts" : whenText(g), g.tv].filter(Boolean).join(" · "), 10);
 }
 
 async function buildWidget(data, family) {
@@ -741,10 +745,16 @@ async function buildWidget(data, family) {
         : live.length >= 2 ? URLScheme.forRunningScript() + "?switch=1"
         : live.length === 1 ? gameUrl(live[0])
         : APP_URL || (games[0] && games[0].link) || "https://www.espn.com";
-  // Ask iOS to refresh sooner during live games (iOS decides the exact timing).
-  const refreshMin = live.length ? 5
-    : games.some(g => g.state === "pre" && new Date(g.date) - Date.now() < 2 * HOUR) ? 15 : 60;
-  w.refreshAfterDate = new Date(Date.now() + refreshMin * 60e3);
+  // Ask iOS to refresh sooner during live games (iOS decides the exact timing, and limits refreshes per day).
+  // Before a game: aim the next refresh at kickoff, so the live view shows up as soon as it starts.
+  const nextStart = Math.min(...games.filter(g => g.state === "pre" && !g.tbd).map(g => +new Date(g.date)).filter(t => t > Date.now() - 30 * 60e3), Infinity);
+  let refreshMin = live.length ? 5 : nextStart - Date.now() < 2 * HOUR ? 15 : 60;
+  let refreshAt = Date.now() + refreshMin * 60e3;
+  if (!live.length && nextStart !== Infinity) {
+    if (nextStart <= Date.now()) refreshAt = Date.now() + 3 * 60e3;                  // past start, not live yet: check again soon
+    else if (nextStart + 60e3 < refreshAt) refreshAt = nextStart + 60e3;               // a minute after kickoff
+  }
+  w.refreshAfterDate = new Date(refreshAt);
 
   // Lock screen
   if (family === "accessoryInline") {
