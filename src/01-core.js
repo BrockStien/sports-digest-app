@@ -119,6 +119,8 @@
     refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
   };
 
+  // Small logo in front of the label above each main tab's title.
+  const BRAND = '<img class="brand-mark" src="icons/icon-192.png?v=2" alt="" aria-hidden="true">';
   async function fetchJSON(url) {
     const r = await fetch(url, { headers: { Accept: "application/json" } });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);

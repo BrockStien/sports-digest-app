@@ -85,7 +85,7 @@
     const view = document.getElementById("view");
     if (state.chat.groupId) return renderGroup();
     stopLive();
-    view.innerHTML = `<header class="top"><div><div class="kicker">Your groups</div><h1>Chat</h1></div></header>
+    view.innerHTML = `<header class="top"><div><div class="kicker">${BRAND}Your groups</div><h1>Chat</h1></div></header>
       <div id="chatBody"><div class="empty">Loading…</div></div>`;
     await loadGroups();
     if (state.tab !== "chat" || state.chat.groupId) return;

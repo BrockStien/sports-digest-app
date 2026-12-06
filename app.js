@@ -124,6 +124,8 @@
     refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
   };
 
+  // Small logo in front of the label above each main tab's title.
+  const BRAND = '<img class="brand-mark" src="icons/icon-192.png?v=2" alt="" aria-hidden="true">';
   async function fetchJSON(url) {
     const r = await fetch(url, { headers: { Accept: "application/json" } });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -795,7 +797,7 @@
       <div class="mode-${mode}">
       <header class="top"><div>
         ${mode === "settings" ? `<button class="btn link back" type="button" id="toTeams">‹ My Teams</button><h1>Settings</h1>`
-          : `<div class="kicker">${first ? "Welcome" : "Your teams"}</div><h1>${first ? "Pick your teams" : "My Teams"}</h1>`}
+          : `<div class="kicker">${BRAND}${first ? "Welcome" : "Your teams"}</div><h1>${first ? "Pick your teams" : "My Teams"}</h1>`}
       </div>${mode === "teams" && !first ? `<button class="icon-btn" type="button" id="toSettings" aria-label="Settings">⚙︎</button>` : ""}</header>
       ${first ? `<p class="muted">Pick the leagues and teams you follow, then tap the button at the bottom. That's it: email, alerts and the rest start with good defaults, and you can change them any time in Settings.</p>` : ""}
 
@@ -2684,7 +2686,7 @@
     document.getElementById("view").innerHTML = `
       <div class="sticky-head can-compact">
       <header class="top static">
-        <div><div class="kicker">${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1><span class="l-long">${esc(longDate(s.timezone, state.day))}</span><span class="l-short" aria-hidden="true">${esc(longDate(s.timezone, state.day).replace(/^(\w{3})\w*/, "$1"))}</span></h1></div>
+        <div><div class="kicker">${BRAND}${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1><span class="l-long">${esc(longDate(s.timezone, state.day))}</span><span class="l-short" aria-hidden="true">${esc(longDate(s.timezone, state.day).replace(/^(\w{3})\w*/, "$1"))}</span></h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh scores">${ICON.refresh}</button>
       </header>
       <div class="seg wide" role="group" aria-label="Which day">
@@ -2841,7 +2843,7 @@
     if (!hasFavs) state.newsMine = false;
     document.getElementById("view").innerHTML = `
       <header class="top">
-        <div><div class="kicker">${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1>News</h1></div>
+        <div><div class="kicker">${BRAND}${s.name ? "Hi, " + esc(s.name) : esc(APP_NAME)}</div><h1>News</h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh news">${ICON.refresh}</button>
       </header>
       <div class="bar">
@@ -3036,7 +3038,7 @@
     document.getElementById("view").innerHTML = `
       <div class="sticky-head can-compact sched-head" data-ch="59">
       <header class="top static">
-        <div><div class="kicker">My teams</div><h1>${sc.view === "standings" ? "Standings" : "Schedule"}</h1></div>
+        <div><div class="kicker">${BRAND}My teams</div><h1>${sc.view === "standings" ? "Standings" : "Schedule"}</h1></div>
         <button class="icon-btn" id="refresh" aria-label="Refresh">${ICON.refresh}</button>
       </header>
       <div class="seg wide" role="group" aria-label="Schedule or standings">
@@ -3453,7 +3455,7 @@
     const view = document.getElementById("view");
     if (state.chat.groupId) return renderGroup();
     stopLive();
-    view.innerHTML = `<header class="top"><div><div class="kicker">Your groups</div><h1>Chat</h1></div></header>
+    view.innerHTML = `<header class="top"><div><div class="kicker">${BRAND}Your groups</div><h1>Chat</h1></div></header>
       <div id="chatBody"><div class="empty">Loading…</div></div>`;
     await loadGroups();
     if (state.tab !== "chat" || state.chat.groupId) return;

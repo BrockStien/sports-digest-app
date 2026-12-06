@@ -693,3 +693,6 @@ button, a, input, select, textarea, label, summary, [role="button"] { touch-acti
 .past-head { padding: 10px 14px 2px; border-top: 1px solid var(--rule); text-transform: uppercase; letter-spacing: .06em; font-size: 11px; }
 .sched-past { align-items: center; }
 .sched-past .tp-res { margin-left: auto; }
+
+/* Small logo before the label above each main tab's title */
+.kicker .brand-mark { width: 18px; height: 18px; border-radius: 5px; vertical-align: -4px; margin-right: 7px; }
