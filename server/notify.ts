@@ -189,7 +189,9 @@ export type User = {
   notify_highlights?: boolean; notify_milestones?: boolean; notify_drama?: boolean; notify_periods?: boolean;
   notify_news?: boolean; notify_schedule?: boolean; notify_standings?: boolean; notify_tickets?: boolean;
   notify_ticket_price?: number; notify_events?: boolean;
+  players?: Player[];   // players followed (ESPN ids), on any team
 };
+export type Player = { league: string; id: string; name: string; team_id: string; team?: string };
 
 // Quiet hours: [start, end) in the person's own time zone; start > end wraps past midnight (23 -> 7).
 export function isQuiet(q: { tz: string; start: number; end: number } | undefined, now: number): boolean {
@@ -205,6 +207,10 @@ export function follows(u: User, g: Game): boolean {
   for (const t of [g.home, g.away]) for (const n of [t.full, t.name, t.abbr]) if (n && u.favs.has(n.toLowerCase())) return true;
   return false;
 }
+// Someone who follows a player in this game (by ESPN team id), even if they don't follow either team.
+export function followsPlayerIn(u: User, g: Game): boolean {
+  return (u.players ?? []).some(p => p.league === g.league && (p.team_id === g.home.id || p.team_id === g.away.id));
+}
 // The favorite side, for wording like "Wild win!".
 export function favSide(u: User, g: Game): Team | null {
   for (const t of [g.home, g.away]) for (const n of [t.full, t.name, t.abbr]) if (n && u.favs.has(n.toLowerCase())) return t;
@@ -217,11 +223,13 @@ export type GameState = {
   startSent?: string[]; seen?: string[]; baseline?: boolean;
   lo?: number; hi?: number; cbH?: boolean; cbA?: boolean; ot?: boolean; upset?: boolean; brk?: string; nohit?: boolean;
   vids?: string[]; ms?: string[]; bigN?: number;
+  pl?: boolean;   // big-game check for followed players done (after the final)
 };
-export type Alert = { result?: boolean;   // a golf, race or fight result: comes through during quiet hours like a final
+export type Alert = { pid?: string; who?: string;   // player alerts: ESPN player id / player name (milestones)
+  result?: boolean;   // a golf, race or fight result: comes through during quiet hours like a final
  
   kind: "start" | "score" | "final" | "big" | "close" | "digest" | "highlight" | "milestone" | "drama" | "period"
-      | "news" | "schedule" | "standings" | "tickets" | "event";
+      | "news" | "schedule" | "standings" | "tickets" | "event" | "player";
   game: Game | null; title: string; body: string; tag: string; topic?: string; onlyUser?: string; url?: string;
 };
 
@@ -392,14 +400,14 @@ export function gameEvents(g: Game, prev: GameState | undefined): { alerts: Aler
 // ============================================================ highlights & player milestones (from the game summary)
 // Box score -> [{name, team, group, stats{LABEL: number}}]
 export function boxPlayers(summary: any) {
-  const out: { name: string; team: string; group: string; s: Record<string, number> }[] = [];
+  const out: { id: string; name: string; team: string; teamId: string; group: string; s: Record<string, number> }[] = [];
   for (const tp of summary?.boxscore?.players ?? []) {
     for (const grp of tp.statistics ?? []) {
       const labels: string[] = grp.labels ?? [];
       for (const a of grp.athletes ?? []) {
         const s: Record<string, number> = {};
         labels.forEach((l, i) => { const v = parseFloat(String((a.stats ?? [])[i] ?? "")); if (Number.isFinite(v)) s[l] = v; });
-        out.push({ name: a.athlete?.displayName ?? "?", team: tp.team?.displayName ?? "", group: String(grp.name ?? ""), s });
+        out.push({ id: String(a.athlete?.id ?? ""), name: a.athlete?.displayName ?? "?", team: tp.team?.displayName ?? "", teamId: String(tp.team?.id ?? ""), group: String(grp.name ?? ""), s });
       }
     }
   }
@@ -429,6 +437,72 @@ export function milestonesFor(league: string, summary: any): { key: string; text
       if ((s.K ?? 0) >= 10 && /pitch/i.test(p.group)) add(n, "k", `${n} has ${s.K} strikeouts`);
       if ((s.HR ?? 0) >= 2 && /bat/i.test(p.group)) add(n, "hr", `${n} has homered ${s.HR} times`);
     }
+  }
+  return out;
+}
+
+// ---- Followed players: a "big game" line once the game is final.
+// NHL 2+ points (goalies: shutout or 40+ saves) · NBA 25+ points or a double-double (WNBA 20+, college 20+)
+// NFL/college 100+ rushing or receiving yards, 300+ passing yards, or 2+ touchdowns (3+ passing)
+// MLB a home run or 3+ hits (pitchers: 8+ strikeouts, or 6+ innings without an earned run)
+export function bigGameLine(league: string, rows: { group: string; s: Record<string, number> }[]): string | null {
+  if (!rows.length) return null;
+  const n = (k: string, g?: RegExp) => rows.filter(r => !g || g.test(r.group)).reduce((a, r) => a + (r.s[k] ?? 0), 0);
+  const pl = (x: number, one: string, many = one + "s") => `${x} ${x === 1 ? one : many}`;
+  if (league === "nhl") {
+    const goalie = rows.some(r => /goal/i.test(r.group));
+    if (goalie) {
+      const sv = n("SV"), ga = n("GA");
+      return ga === 0 && sv > 0 ? `a shutout with ${pl(sv, "save")}` : sv >= 40 ? `${sv} saves` : null;
+    }
+    const g = n("G"), a = n("A");
+    return g + a >= 2 ? [g ? pl(g, "goal") : "", a ? pl(a, "assist") : ""].filter(Boolean).join(", ") : null;
+  }
+  if (["nba", "wnba", "cbb"].includes(league)) {
+    const pts = n("PTS"), reb = n("REB"), ast = n("AST"), stl = n("STL"), blk = n("BLK");
+    const dd = [pts, reb, ast, stl, blk].filter(x => x >= 10).length >= 2;
+    if (pts < (league === "nba" ? 25 : 20) && !dd) return null;
+    return [`${pts} points`, reb >= 5 ? `${reb} rebounds` : "", ast >= 5 ? `${ast} assists` : "", stl >= 3 ? `${stl} steals` : "", blk >= 3 ? `${blk} blocks` : ""].filter(Boolean).join(", ");
+  }
+  if (league === "nfl" || league === "cfb") {
+    const pyd = n("YDS", /pass/i), ptd = n("TD", /pass/i), ryd = n("YDS", /rush/i), rtd = n("TD", /rush/i), cyd = n("YDS", /receiv/i), ctd = n("TD", /receiv/i), rec = n("REC", /receiv/i);
+    const big = pyd >= 300 || ptd >= 3 || ryd >= 100 || cyd >= 100 || rtd + ctd >= 2;
+    if (!big) return null;
+    return [pyd >= 100 ? `${pyd} passing yards${ptd ? `, ${pl(ptd, "TD pass", "TD passes")}` : ""}` : "",
+      ryd >= 30 || rtd ? `${ryd} rushing yards${rtd ? ` and ${pl(rtd, "TD")}` : ""}` : "",
+      cyd >= 30 || ctd ? `${pl(rec, "catch", "catches")} for ${cyd} yards${ctd ? ` and ${pl(ctd, "TD")}` : ""}` : ""].filter(Boolean).join(", ");
+  }
+  if (league === "mlb") {
+    const pitch = rows.find(r => /pitch/i.test(r.group));
+    if (pitch) {
+      const k = pitch.s.K ?? 0, ip = pitch.s.IP ?? 0, er = pitch.s.ER ?? 0;
+      if (k >= 8 || (ip >= 6 && er === 0)) return `${ip} innings, ${pl(k, "strikeout")}, ${pl(er, "earned run")}`;
+    }
+    const bat = rows.filter(r => /bat/i.test(r.group));
+    if (bat.length) {
+      const h = n("H", /bat/i), ab = n("AB", /bat/i), hr = n("HR", /bat/i), rbi = n("RBI", /bat/i);
+      if (hr >= 1 || h >= 3) return [`${h}-for-${ab}`, hr ? pl(hr, "home run") : "", rbi ? `${rbi} RBI` : ""].filter(Boolean).join(", ");
+    }
+    return null;
+  }
+  return null;
+}
+// After the final: one alert per followed player who had a big game. Done once per game (state.pl).
+export function playerAlerts(g: Game, prev: GameState | undefined, next: GameState, followed: Player[]): Alert[] {
+  if (g.state !== "post" || prev?.pl || !g.summary || !followed.length) return [];
+  next.pl = true;
+  if (!prev || prev.state === "post") return [];   // first look at an already-finished game: no old news
+  const rows = boxPlayers(g.summary);
+  const out: Alert[] = [];
+  for (const p of followed) {
+    const mine = rows.filter(r => r.id === p.id);
+    const line = bigGameLine(g.league, mine);
+    if (!line) continue;
+    const team = p.team_id === g.home.id ? g.home : g.away, opp = team === g.home ? g.away : g.home;
+    const res = team.score > opp.score ? "win over" : team.score < opp.score ? "loss to" : "tie with";
+    const last = p.name.split(" ").slice(1).join(" ") || p.name;
+    out.push({ kind: "player", pid: p.id, game: g, tag: `pl-${g.key}-${p.id}`, title: `⭐ ${last} had a big game`,
+      body: `${line[0].toUpperCase()}${line.slice(1)} in the ${team.name}' ${team.score}–${opp.score} ${res} ${opp.full || opp.name}`.replace(/s' /, "s' ").replace(/([^s])' /, "$1's ") });
   }
   return out;
 }
@@ -465,7 +539,7 @@ export function summaryEvents(g: Game, prev: GameState | undefined, next: GameSt
     if (seenM.has(m.key)) continue;
     seenM.add(m.key);
     if (baseM) continue;
-    alerts.push({ kind: "milestone", game: g, tag: `ms-${g.key}-${m.key}`, title: `🔥 ${m.text}`, body: `${score(g)} · ${g.detail}` });
+    alerts.push({ kind: "milestone", game: g, tag: `ms-${g.key}-${m.key}`, title: `🔥 ${m.text}`, body: `${score(g)} · ${g.detail}`, who: m.key.split("|")[0] });
   }
   next.ms = [...seenM];
   return alerts;
@@ -595,7 +669,7 @@ export const wants = (u: User, a: Alert): boolean => !!({
   score: u.notify_scores, final: u.notify_final, big: u.notify_big_plays, close: u.notify_big_plays, start: u.notify_start,
   digest: u.notify_digest, highlight: u.notify_highlights, milestone: u.notify_milestones, drama: u.notify_drama,
   period: u.notify_periods, news: u.notify_news, schedule: u.notify_schedule, standings: u.notify_standings,
-  tickets: u.notify_tickets, event: u.notify_events,
+  tickets: u.notify_tickets, event: u.notify_events, player: true,
 } as Record<string, boolean | undefined>)[a.kind];
 
 // ============================================================ morning summary
@@ -1151,7 +1225,7 @@ export async function run(d: Deps) {
   // People with notifications on, and their phones.
   const { data: subRows, error: e1 } = await d.db.from("subscribers")
     .select("id,name,timezone,leagues,favorite_teams,notify_start,notify_final,notify_scores,notify_big_plays,notify_digest,notify_start_minutes,notify_digest_hour," +
-            "notify_highlights,notify_milestones,notify_drama,notify_periods,notify_news,notify_schedule,notify_standings,notify_tickets,notify_ticket_price,notify_events")
+            "notify_highlights,notify_milestones,notify_drama,notify_periods,notify_news,notify_schedule,notify_standings,notify_tickets,notify_ticket_price,notify_events,favorite_players")
     .or("notify_start.eq.true,notify_final.eq.true,notify_scores.eq.true,notify_big_plays.eq.true,notify_digest.eq.true," +
         "notify_highlights.eq.true,notify_milestones.eq.true,notify_drama.eq.true,notify_periods.eq.true,notify_news.eq.true," +
         "notify_schedule.eq.true,notify_standings.eq.true,notify_tickets.eq.true,notify_events.eq.true");
@@ -1163,6 +1237,8 @@ export async function run(d: Deps) {
   const users: User[] = (subRows ?? []).filter((r: any) => phones.has(r.id)).map((r: any) => ({
     ...r, name: r.name ?? "", leagues: (r.leagues ?? []).filter((l: string) => LEAGUES[l] || EVENT_LEAGUES[l]),
     favs: new Set((r.favorite_teams ?? []).map((f: string) => f.toLowerCase())),
+    players: (Array.isArray(r.favorite_players) ? r.favorite_players : []).filter((p: any) => p && p.id && p.league && p.team_id)
+      .map((p: any) => ({ league: String(p.league), id: String(p.id), name: String(p.name ?? ""), team_id: String(p.team_id), team: p.team })),
   }));
   log.users = users.length; log.phones = phoneRows?.length ?? 0;
   const quiet = new Map<string, { tz: string; start: number; end: number }>();
@@ -1202,7 +1278,7 @@ export async function run(d: Deps) {
 
   // Scoreboards: today in US Eastern (ESPN's day), plus the day after in the start-soon window,
   // plus yesterday overnight so late games still finish.
-  const leagues = [...new Set(users.flatMap(u => u.leagues))].filter(l => LEAGUES[l]);
+  const leagues = [...new Set(users.flatMap(u => [...u.leagues, ...(u.players ?? []).map(p => p.league)]))].filter(l => LEAGUES[l]);
   const et = (ms: number) => localParts("America/New_York", ms);
   const nowEt = et(d.now);
   const dates = new Set([nowEt.ymd, et(d.now + 3 * 3600e3).ymd]);
@@ -1246,30 +1322,34 @@ export async function run(d: Deps) {
   const games = new Map<string, Game>();
   for (const lg of leagues) for (const ymd of dates) for (const g of await board(lg, ymd)) games.set(g.key, g);
   // Only games someone follows.
-  const watched = [...games.values()].filter(g => users.some(u => follows(u, g)));
+  const watched = [...games.values()].filter(g => users.some(u => follows(u, g) || followsPlayerIn(u, g)));
   log.games = watched.length;
 
+  // Last time's state (also says which finished games already had their followed-player check).
+  const prevStates = new Map<string, GameState>();
+  if (watched.length) {
+    const { data } = await d.db.from("notify_games").select("game_key,state").in("game_key", watched.map(g => g.key));
+    for (const r of (data ?? []) as any[]) prevStates.set(r.game_key, r.state);
+  }
+  const prevPl = new Set([...prevStates].filter(([, st]) => st?.pl || !st?.state || st.state === "post").map(([k]) => k));
+  for (const g of watched) if (!prevStates.has(g.key)) prevPl.add(g.key);   // never seen: no old news
   // Game summaries (play-by-play, highlight clips, box score) for live games someone wants big plays,
   // milestones or highlights for, and for a few hours after the final (highlights keep coming).
   const minute = new Date(d.now).getUTCMinutes();
   for (const g of watched) {
     const fans = users.filter(u => follows(u, g));
     if (g.src) continue;   // from a backup feed: ESPN is down, so skip the extras for now
-    const live = g.state === "in" && fans.some(u => u.notify_big_plays || u.notify_milestones || u.notify_highlights);
+    const playerFans = users.filter(u => followsPlayerIn(u, g));
+    const live = g.state === "in" && (fans.some(u => u.notify_big_plays || u.notify_milestones || u.notify_highlights) || playerFans.some(u => u.notify_milestones));
     const after = g.state === "post" && d.now - g.start < 8 * 3600e3 && minute % 5 === 0 && fans.some(u => u.notify_highlights);
-    if (!live && !after) continue;
+    const plCheck = g.state === "post" && playerFans.length > 0 && !prevPl.has(g.key);   // followed players: one look after the final
+    if (!live && !after && !plCheck) continue;
     try {
       g.summary = await d.fetchJSON(`${ESPN}/${LEAGUES[g.league].path}/summary?event=${g.id}`);
       if (live) g.plays = parsePlays(g.summary);
     } catch (err) { log.errors.push(`summary ${g.key}: ${err}`); }
   }
 
-  // Last time's state.
-  const prevStates = new Map<string, GameState>();
-  if (watched.length) {
-    const { data } = await d.db.from("notify_games").select("game_key,state").in("game_key", watched.map(g => g.key));
-    for (const r of (data ?? []) as any[]) prevStates.set(r.game_key, r.state);
-  }
 
   // Work out alerts.
   const outbox: { user: User; alert: Alert }[] = [];
@@ -1278,12 +1358,17 @@ export async function run(d: Deps) {
     const prev = prevStates.get(g.key);
     const { alerts, next } = gameEvents(g, prev);
     alerts.push(...summaryEvents(g, prev, next));
+    const followed = new Map<string, Player>();
+    for (const u of users) for (const p of u.players ?? []) if (p.league === g.league && (p.team_id === g.home.id || p.team_id === g.away.id)) followed.set(p.id, p);
+    alerts.push(...playerAlerts(g, prev, next, [...followed.values()]));
     const st = startAlerts(g, users, prev, d.now);
     next.startSent = st.sentTo;
     for (const a of [...alerts, ...st.alerts]) {
       for (const u of users) {
         if (a.onlyUser && a.onlyUser !== u.id) continue;
-        if (follows(u, g) && wants(u, a)) outbox.push({ user: u, alert: a });
+        if (a.kind === "player") { if ((u.players ?? []).some(p => p.id === a.pid && p.league === g.league)) outbox.push({ user: u, alert: a }); continue; }
+        const fanOfPlayer = a.kind === "milestone" && a.who && u.notify_milestones && (u.players ?? []).some(p => p.league === g.league && p.name === a.who);
+        if ((follows(u, g) && wants(u, a)) || fanOfPlayer) { if (!outbox.some(o => o.user === u && o.alert === a)) outbox.push({ user: u, alert: a }); }
       }
     }
     newStates.push({ game_key: g.key, state: next, updated_at: new Date(d.now).toISOString() });
