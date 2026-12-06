@@ -838,3 +838,15 @@ body.hdr-hide #view .chat-head .brand-head { box-shadow: 0 3px 0 var(--brand-blu
 .recap .recap-g .l { color: #d92d20; }
 .recap .recap-rec { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .recap .recap-g span { white-space: nowrap; }
+
+/* Game page: win probability and play-by-play */
+.gp-wpbox { padding: 10px 14px 12px; }
+.gp-wp-now { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px; }
+.gp-wp { width: 100%; height: 90px; display: block; background: color-mix(in srgb, var(--brand-blue) 5%, transparent); border-radius: 8px; }
+.gp-wp .mid { stroke: var(--rule); stroke-dasharray: 3 3; }
+.gp-wp .per { stroke: var(--rule); }
+.gp-wp .line { fill: none; stroke: var(--brand-blue); stroke-width: 2.5; stroke-linejoin: round; }
+.gp-wp-axis { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.gp-pbp { display: flex; gap: 10px; align-items: flex-start; }
+.gp-pbp img, .gp-pbp .gp-noimg { width: 20px; height: 20px; flex: none; object-fit: contain; margin-top: 2px; }
+.gp-pbp.scoring .gp-ptext > div:first-child { font-weight: 600; }

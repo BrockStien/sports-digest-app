@@ -230,6 +230,47 @@
     const reg = { nfl: 4, cfb: 4, nba: 4, wnba: 4, cbb: 2, nhl: 3, mlb: 9 }[league] || n;
     return Array.from({ length: n }, (_, i) => i < reg ? String(i + 1) : league === "mlb" ? String(i + 1) : league === "nhl" && i === reg + 1 ? "SO" : (i - reg ? `${i - reg + 1}OT` : "OT"));
   }
+  // ---- Play-by-play, one list for every sport (newest first). Football: ESPN groups plays by drive.
+  // Baseball: only the result of each at-bat (ESPN also lists every pitch). Basketball: no substitutions or timeouts.
+  function gamePlays(d, league) {
+    const reg = { nfl: 4, cfb: 4, nba: 4, wnba: 4, cbb: 2, nhl: 3 }[league] || 4;
+    const per = n => league === "cbb" ? (n <= 2 ? `H${n}` : n === 3 ? "OT" : `${n - 2}OT`) : n <= reg ? (league === "nhl" ? `P${n}` : `Q${n}`) : (n - reg === 1 ? "OT" : `${n - reg}OT`);
+    let raw = [];
+    if (league === "nfl" || league === "cfb") {
+      const dr = d.drives || {};
+      for (const drive of [...(dr.previous || []), ...(dr.current ? [dr.current] : [])]) for (const p of drive.plays || []) raw.push({ ...p, team: p.team || drive.team });
+      const seen = new Set(); raw = raw.filter(p => !seen.has(p.id) && seen.add(p.id));
+    } else raw = d.plays || [];
+    const out = [];
+    for (const p of raw) {
+      const type = (p.type || {}).type || "", ttext = (p.type || {}).text || "", text = String(p.text || "").trim();
+      if (!text) continue;
+      if (league === "mlb" && type !== "play-result" && !p.scoringPlay) continue;
+      if (/^(Substitution|Full Timeout|Official ?TV ?Time ?Out|TV Timeout|OfficialTVTimeOut|Stoppage|Timeout)$/i.test(ttext)) continue;
+      const n = (p.period || {}).number || 0;
+      const when = league === "mlb" ? `${(p.period || {}).type === "Bottom" ? "Bot" : "Top"} ${n}` : `${per(n)} ${(p.clock || {}).displayValue || ""}`.trim();
+      out.push({ id: String(p.id || ""), text, when, n, scoring: !!p.scoringPlay, team: String(((p.team || {}).id) || ""), away: p.awayScore, home: p.homeScore });
+    }
+    return out;
+  }
+  // Win probability: ESPN's home-team chance after each play, drawn as a line (top = home team), quarter lines marked.
+  function winProbSvg(d, league, plays, awayName, homeName) {
+    const wp = (d.winprobability || []).filter(x => typeof x.homeWinPercentage === "number");
+    if (wp.length < 2) return "";
+    const W = 300, H = 90, per = new Map(plays.map(p => [p.id, p.n]));
+    const pts = wp.map((x, i) => `${(i / (wp.length - 1) * W).toFixed(1)},${((1 - x.homeWinPercentage) * H).toFixed(1)}`).join(" ");
+    const marks = []; let last = per.get(String(wp[0].playId)) || 1;
+    wp.forEach((x, i) => { const n = per.get(String(x.playId)); if (n && n !== last && i > 0) { marks.push({ x: i / (wp.length - 1) * W, n }); last = n; } });
+    const lab = n => league === "mlb" ? String(n) : league === "cbb" ? (n === 2 ? "2nd half" : "OT") : n > 4 ? "OT" : `Q${n}`;
+    const h = wp[wp.length - 1].homeWinPercentage, hp = Math.round(h * 100), ap = 100 - hp;
+    const lead = league === "mlb" ? marks.filter((m, i) => i % 3 === 2) : marks;   // baseball: every 3rd inning
+    return `<div class="gp-wp-now"><span>${esc(awayName)} <b>${ap}%</b></span><span>${esc(homeName)} <b>${hp}%</b></span></div>
+      <svg class="gp-wp" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Win probability: ${esc(homeName)} ${hp}%, ${esc(awayName)} ${ap}%">
+        <line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" class="mid"/>
+        ${lead.map(m => `<line x1="${m.x.toFixed(1)}" y1="0" x2="${m.x.toFixed(1)}" y2="${H}" class="per"/>`).join("")}
+        <polyline points="${pts}" class="line" vector-effect="non-scaling-stroke"/></svg>
+      <div class="gp-wp-axis small muted"><span>▲ ${esc(homeName)}</span><span>${lead.map(m => lab(m.n)).join(" · ")}</span><span>▼ ${esc(awayName)}</span></div>`;
+  }
   function paintGamePage() {
     const box = document.getElementById("gamePage");
     if (!box) return;
@@ -267,6 +308,10 @@
         ${[away, home].map(c => `<tr><td class="tm">${esc(tshort(c))}</td>${labels.map((_, i) => `<td>${cell(c.linescores || [], i)}</td>`).join("")}<td><b>${esc(c.score ?? "")}</b></td></tr>`).join("")}
       </tbody></table></div>`));
     }
+    // Win probability (football, basketball, baseball; ESPN doesn't give it for hockey)
+    const plays = pre ? [] : gamePlays(d, v.league);
+    const wpHtml = pre ? "" : winProbSvg(d, v.league, plays, tshort(away), tshort(home));
+    if (wpHtml) parts.push(sec("g-wp", "Win probability", "", `<div class="gp-wpbox">${wpHtml}</div>`));
     // Leaders (game leaders, or season leaders before the game)
     const leadersBy = id => ((d.leaders || []).find(l => String((l.team || {}).id) === id) || {}).leaders || [];
     const la = leadersBy(tid(away)), lh = leadersBy(tid(home));
@@ -287,6 +332,15 @@
           <div class="gp-ptext"><div>${esc(p.text || (p.type || {}).text || "")}</div><div class="small muted">${v.league === "mlb" ? esc((p.period || {}).displayValue || "") : `${esc(String(pl((p.period || {}).number || 0)))}${v.league === "mlb" ? "" : " · " + esc((p.clock || {}).displayValue || "")}`}</div></div>
           <span class="gp-pscore">${esc(String(p.awayScore ?? ""))}–${esc(String(p.homeScore ?? ""))}</span></div>`;
       }).join("")));
+    }
+    // Play-by-play, newest first: 10, then "Show all"
+    if (plays.length) {
+      const key = `${v.league}:${v.id}`, all = !!(state.gpAllPlays || {})[key], list = plays.slice().reverse();
+      const shown = all ? list : list.slice(0, 10);
+      const tlogo = id => { const c = id === tid(home) ? home : id === tid(away) ? away : null; return c && logo(c) ? `<img src="${esc(logo(c))}" alt="">` : `<span class="gp-noimg"></span>`; };
+      parts.push(sec("g-plays", "Play-by-play", plays.length, shown.map(p => `<div class="row gp-pbp ${p.scoring ? "scoring" : ""}">${tlogo(p.team)}
+          <div class="gp-ptext"><div>${esc(p.text)}</div><div class="small muted">${esc(p.when)}${p.scoring && p.away != null ? ` · ${esc(tshort(away))} ${esc(String(p.away))}–${esc(String(p.home))} ${esc(tshort(home))}` : ""}</div></div></div>`).join("")
+        + (list.length > 10 ? `<div class="more"><button type="button" class="btn link" id="gpAllPlays">${all ? "Show the latest 10" : `Show all ${list.length} plays`}</button></div>` : "")));
     }
     // Team stats side by side
     const bt = ((d.boxscore || {}).teams || []);
@@ -321,6 +375,8 @@
     }
     if (parts.length === 1) parts.push(`<div class="empty">${pre ? "Stats show up once the game starts." : "No stats for this game yet."}</div>`);
     box.innerHTML = parts.join("");
+    const ap = document.getElementById("gpAllPlays");
+    if (ap) ap.onclick = () => { const k = `${v.league}:${v.id}`; state.gpAllPlays = { ...(state.gpAllPlays || {}), [k]: !(state.gpAllPlays || {})[k] }; const y = window.scrollY; paintGamePage(); window.scrollTo(0, y); };
     box.querySelectorAll("details[data-sec]").forEach(dt => dt.addEventListener("toggle", () => {
       const m = { ...(store.get("teamSecs") || {}) }; m[dt.dataset.sec] = dt.open; store.set("teamSecs", m);
     }));
