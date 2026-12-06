@@ -50,6 +50,37 @@ export async function emailAdmins(db: any, adminIds: string[], alerts: { title: 
   return { sent };
 }
 
+// ---- Self-repair: the daily email (GitHub Actions in BrockStien/Sports-Email). GitHub sometimes skips a scheduled
+// run, so if nothing went out by 10:15 AM Central, start the workflow ourselves, once a day. It's started with
+// only_if_unsent=true, so the workflow first checks whether today's email already went out and skips if so.
+// Needs GITHUB_DISPATCH_TOKEN in Supabase (a GitHub key limited to running that one repo's Actions).
+const EMAIL_REPO = "BrockStien/Sports-Email", EMAIL_WORKFLOW = "daily-sports-email.yml";
+export function chicagoParts(t: number) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(t)).map(x => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, mins: +p.hour * 60 + +p.minute };
+}
+export async function emailAutoSend(db: any, now: number, force = false): Promise<{ started: boolean; why: string }> {
+  const token = Deno.env.get("GITHUB_DISPATCH_TOKEN");
+  if (!token) return { started: false, why: "not set up (no GITHUB_DISPATCH_TOKEN)" };
+  const { day, mins } = chicagoParts(now);
+  if (!force && (mins < 10 * 60 + 15 || mins > 20 * 60)) return { started: false, why: "outside 10:15 AM–8 PM" };
+  const key = "health:email-autosend";
+  const { data: seen } = await db.from("notify_seen").select("value").eq("key", key).maybeSingle();
+  if (!force && seen && JSON.parse(seen.value || "{}").day === day) return { started: false, why: "already tried today" };
+  // Sent today (Central)? The email job logs each send to the audit log.
+  const since = new Date(now - mins * 60e3 - 60e3).toISOString();   // local midnight, give or take a minute
+  const { data: sent } = await db.from("audit_log").select("at").eq("source", "email").neq("level", "error").gte("at", since).limit(1);
+  if (!force && (sent ?? []).length) return { started: false, why: "already sent today" };
+  const r = await fetch(`https://api.github.com/repos/${EMAIL_REPO}/actions/workflows/${EMAIL_WORKFLOW}/dispatches`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "sports-digest-watchdog" },
+    body: JSON.stringify({ ref: "main", inputs: { only_if_unsent: "true" } }), signal: AbortSignal.timeout(15000),
+  });
+  await db.from("notify_seen").upsert({ key, value: JSON.stringify({ day, at: now, status: r.status }), at: new Date(now).toISOString() });
+  if (r.status !== 204) return { started: false, why: `GitHub said ${r.status}: ${(await r.text()).slice(0, 160)}` };
+  return { started: true, why: "" };
+}
+
 export async function checks(db: any): Promise<Check[]> {
   const { data: snap, error } = await db.rpc("health_snapshot");
   const s = snap ?? {};
@@ -155,6 +186,19 @@ Deno.serve(async (req) => {
     for (const [lg, x] of backups) log.push({ source: "watcher", level: "info", title: `${lg} alerts used the ${lg === "NHL" ? "NHL.com" : "MLB.com"} backup feed${x.n > 1 ? ` (${x.n}×)` : ""}`,
       detail: `ESPN's scoreboard didn't load, so ${lg} scores came from the league's own feed. Latest: ${x.last}`.slice(0, 600), at: x.first });
   } catch { /* the log is best-effort */ }
+
+  // Self-repair: start a skipped daily email (?autosend_test=1 forces a try now, which skips if today's already went out).
+  try {
+    const forceTry = new URL(req.url).searchParams.get("autosend_test") === "1";
+    const a = await emailAutoSend(db, now, forceTry);
+    if (a.started) {
+      log.push({ source: "watchdog", level: "warn", title: forceTry ? "Test: started the daily email (it should skip, already sent)" : "Daily email hadn't gone out: started it", detail: "GitHub skipped the scheduled run, so the watchdog started it. It checks first and won't send twice." });
+      if (!forceTry) alerts.push({ title: "📧 Daily email was late: I started it", body: "GitHub skipped this morning's run, so the watchdog started it. It should arrive in a minute or two." });
+    } else if (!/not set up|outside|already/.test(a.why)) {
+      log.push({ source: "watchdog", level: "error", title: "Couldn't start the daily email", detail: a.why });
+      alerts.push({ title: "⚠️ Sports Digest: couldn't start the late daily email", body: a.why });
+    }
+  } catch (e) { log.push({ source: "watchdog", level: "warn", title: "Email self-repair failed", detail: String(e).slice(0, 300) }); }
 
   if (test) log.push({ source: "watchdog", level: "info", title: "Test notification sent (phone and email)", detail: results.map(r => `${r.name} ${r.ok ? "✓" : "✗"}`).join(", ") });
   if (test) alerts.push({ title: "🛡️ Sports Digest watchdog is on", body: `Checking every 10 minutes. Right now: ${results.map(r => `${r.name} ${r.ok ? "✓" : "✗"}`).join(", ")}.` });
