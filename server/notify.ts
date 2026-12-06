@@ -434,8 +434,9 @@ export function milestonesFor(league: string, summary: any): { key: string; text
       if (p.group === "rushing" && (s.YDS ?? 0) >= big.rush) add(n, "rush", `${n} has ${s.YDS} rushing yards`);
       if (p.group === "receiving" && (s.YDS ?? 0) >= big.rec) add(n, "rec", `${n} has ${s.YDS} receiving yards`);
     } else if (league === "mlb") {
-      if ((s.K ?? 0) >= 10 && /pitch/i.test(p.group)) add(n, "k", `${n} has ${s.K} strikeouts`);
-      if ((s.HR ?? 0) >= 2 && /bat/i.test(p.group)) add(n, "hr", `${n} has homered ${s.HR} times`);
+      // ESPN leaves baseball's batting / pitching groups unnamed: pitching rows have IP, batting rows have AB.
+      if ((s.K ?? 0) >= 10 && "IP" in s) add(n, "k", `${n} has ${s.K} strikeouts`);
+      if ((s.HR ?? 0) >= 2 && "AB" in s) add(n, "hr", `${n} has homered ${s.HR} times`);
     }
   }
   return out;
@@ -449,13 +450,15 @@ export function bigGameLine(league: string, rows: { group: string; s: Record<str
   if (!rows.length) return null;
   const n = (k: string, g?: RegExp) => rows.filter(r => !g || g.test(r.group)).reduce((a, r) => a + (r.s[k] ?? 0), 0);
   const pl = (x: number, one: string, many = one + "s") => `${x} ${x === 1 ? one : many}`;
+  const mx = (k: string, f: (r: any) => boolean = () => true) => Math.max(0, ...rows.filter(f).map(r => r.s[k] ?? 0));
   if (league === "nhl") {
-    const goalie = rows.some(r => /goal/i.test(r.group));
+    // A skater can be listed twice (forwards and skaters): take each number once.
+    const goalie = rows.some(r => "SV" in r.s);
     if (goalie) {
-      const sv = n("SV"), ga = n("GA");
+      const sv = mx("SV"), ga = mx("GA");
       return ga === 0 && sv > 0 ? `a shutout with ${pl(sv, "save")}` : sv >= 40 ? `${sv} saves` : null;
     }
-    const g = n("G"), a = n("A");
+    const g = mx("G"), a = mx("A");
     return g + a >= 2 ? [g ? pl(g, "goal") : "", a ? pl(a, "assist") : ""].filter(Boolean).join(", ") : null;
   }
   if (["nba", "wnba", "cbb"].includes(league)) {
@@ -473,14 +476,15 @@ export function bigGameLine(league: string, rows: { group: string; s: Record<str
       cyd >= 30 || ctd ? `${pl(rec, "catch", "catches")} for ${cyd} yards${ctd ? ` and ${pl(ctd, "TD")}` : ""}` : ""].filter(Boolean).join(", ");
   }
   if (league === "mlb") {
-    const pitch = rows.find(r => /pitch/i.test(r.group));
+    // Unnamed groups: pitching rows have IP, batting rows have AB.
+    const pitch = rows.find(r => "IP" in r.s);
     if (pitch) {
       const k = pitch.s.K ?? 0, ip = pitch.s.IP ?? 0, er = pitch.s.ER ?? 0;
       if (k >= 8 || (ip >= 6 && er === 0)) return `${ip} innings, ${pl(k, "strikeout")}, ${pl(er, "earned run")}`;
     }
-    const bat = rows.filter(r => /bat/i.test(r.group));
-    if (bat.length) {
-      const h = n("H", /bat/i), ab = n("AB", /bat/i), hr = n("HR", /bat/i), rbi = n("RBI", /bat/i);
+    const bat = rows.find(r => "AB" in r.s);
+    if (bat) {
+      const h = bat.s.H ?? 0, ab = bat.s.AB ?? 0, hr = bat.s.HR ?? 0, rbi = bat.s.RBI ?? 0;
       if (hr >= 1 || h >= 3) return [`${h}-for-${ab}`, hr ? pl(hr, "home run") : "", rbi ? `${rbi} RBI` : ""].filter(Boolean).join(", ");
     }
     return null;
