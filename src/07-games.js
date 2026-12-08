@@ -74,15 +74,23 @@
     const s = state.sub, sc = state.sched, wk = recapWeek(s.timezone);
     if (!wk.show || state.day !== 0 || !s.favorite_teams.length) { el.innerHTML = ""; return; }
     if (!sc.at || Date.now() - sc.at > 30 * 60e3) { if (!sc.loading) loadSchedules(); if (!sc.at) { el.innerHTML = ""; return; } }
-    const rows = (sc.mine || []).map(t => ({ t, x: recapTeam(t, sc.teams[`${t.league}:${t.id}`], wk) }))
-      .sort((a, b) => (b.x.n > 0) - (a.x.n > 0));
-    if (!rows.some(r => r.x.n)) { el.innerHTML = ""; return; }   // nobody played: no card
-    el.innerHTML = `<section class="card recap"><div class="card-head"><span>📅 Last week</span><span class="small muted">${esc(wk.label)}</span></div>
+    // Only teams that played last week (others are left out, like the rest of the Games tab).
+    const rows = (sc.mine || []).map(t => ({ t, x: recapTeam(t, sc.teams[`${t.league}:${t.id}`], wk) })).filter(r => r.x.n > 0);
+    if (!rows.length) { el.innerHTML = ""; return; }   // nobody played: no section
+    // Folds open / closed like the league sections (remembered on this phone with them).
+    const closed = (store.get("leagueClosed") || {}).recap;
+    el.innerHTML = `<details class="card league-sec recap" data-league-sec="recap" ${closed ? "" : "open"}>
+      <summary class="card-head"><span>📅 Last week</span><span>${esc(wk.label)} · ${rows.length} team${rows.length === 1 ? "" : "s"} <span class="chev">▾</span></span></summary>
       ${rows.map(({ t, x }) => `<div class="row recap-row" data-team="${esc(t.league)}:${esc(t.id)}" role="button" tabindex="0">
         ${t.logo ? `<img class="logo" src="${esc(t.logo)}" alt="" loading="lazy">` : `<span class="logo"></span>`}
-        <div class="recap-t"><b>${esc(t.name)}</b>${x.res.length ? `<div class="small muted recap-g">${x.res.map(r => `<span class="${r.r === "W" ? "w" : r.r === "L" ? "l" : ""}">${esc(r.text)}</span>`).join(" · ")}</div>` : ""}</div>
-        <span class="recap-rec ${x.n ? "" : "muted small"}">${esc(x.rec)}</span></div>`).join("")}
-    </section>`;
+        <div class="recap-t"><b>${esc(t.name)}</b><div class="small muted recap-g">${x.res.map(r => `<span class="${r.r === "W" ? "w" : r.r === "L" ? "l" : ""}">${esc(r.text)}</span>`).join(" · ")}</div></div>
+        <span class="recap-rec">${esc(x.rec)}</span></div>`).join("")}
+    </details>`;
+    const dt = el.querySelector("details");
+    dt.addEventListener("toggle", () => {
+      const m = { ...(store.get("leagueClosed") || {}) }; m.recap = !dt.open; store.set("leagueClosed", m);
+      if (!dt.open) { const top = dt.getBoundingClientRect().top; if (top < 0) window.scrollBy(0, top - 12); }
+    });
   }
 
   function renderToday() {
