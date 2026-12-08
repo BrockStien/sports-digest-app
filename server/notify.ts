@@ -1221,10 +1221,11 @@ type Deps = {
   fetchJSON: (url: string) => Promise<any>;
   send: (sub: { endpoint: string; p256dh: string; auth: string }, payload: string, opts: { TTL: number; urgency: string; topic?: string }) => Promise<void>;
   now: number; appUrl: string;
+  fetch?: typeof fetch;   // tests pass a fake
 };
 
 export async function run(d: Deps) {
-  const log = { users: 0, phones: 0, games: 0, sent: 0, removed: 0, digests: 0, chat: 0, quiet: 0, seasons: 0, errors: [] as string[], backup: [] as string[] };
+  const log = { users: 0, phones: 0, games: 0, sent: 0, removed: 0, digests: 0, chat: 0, quiet: 0, seasons: 0, email: "" as string, errors: [] as string[], backup: [] as string[] };
 
   // People with notifications on, and their phones.
   const { data: subRows, error: e1 } = await d.db.from("subscribers")
@@ -1430,6 +1431,8 @@ export async function run(d: Deps) {
   if (Object.keys(kinds).length) {
     try { await d.db.rpc("bump_notify_stats", { d: localParts("America/Chicago", d.now).date, counts: kinds }); } catch { /* stats are optional */ }
   }
+  // Daily email: start it at 7:45 AM Central; if it hasn't gone out, again every 15 minutes until 8:45; then not that day.
+  try { const e = await dailyEmailRun(d); if (e) log.email = e; } catch (err) { log.errors.push("email: " + err); }
   // Once a day (4:07 AM Central): each league's season dates as ESPN posts them, for Pick'em seasons.
   if (new Date(d.now).getUTCMinutes() === 7 && new Date(d.now).getUTCHours() === 10) {
     try { log.seasons = await seasonsRun(d); } catch (err) { log.errors.push("seasons: " + err); }
@@ -1452,6 +1455,41 @@ export function alertUrl(appUrl: string, alert: { game?: { key?: string } | null
 
 // ---- helpers for the slower checks
 type Out = { user: User; alert: Alert }[];
+// ---- Daily email (GitHub Actions workflow in BrockStien/Sports-Email). GitHub's own schedule runs hours late, so this
+// starts it: 7:45 AM Central, then 8:00, 8:15, 8:30, 8:45 if it still hasn't gone out. After 8:45 there's no email that day
+// (Brock's rule); at 9:00 the admins get a note that it didn't go out. Started with only_if_unsent=true: the workflow skips
+// if today's email already went out, and skips after 8:50 AM Central. Needs GITHUB_DISPATCH_TOKEN (Actions on that one repo).
+export const EMAIL_TRIES = [465, 480, 495, 510, 525];   // minutes after midnight, Central
+export function centralClock(t: number) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(t)).map(x => [x.type, x.value]));
+  const mins = +p.hour * 60 + +p.minute;
+  return { day: `${p.year}-${p.month}-${p.day}`, mins, midnight: t - mins * 60e3 - (t % 60e3) };
+}
+async function dailyEmailRun(d: Deps): Promise<string | null> {
+  const c = centralClock(d.now);
+  const tryNow = EMAIL_TRIES.includes(c.mins), giveUp = c.mins === 540;
+  if (!tryNow && !giveUp) return null;
+  const { data: sent } = await d.db.from("audit_log").select("at").eq("source", "email").eq("level", "ok").gte("at", new Date(c.midnight).toISOString()).limit(1);
+  if ((sent ?? []).length) return null;   // already out today
+  if (giveUp) {
+    await d.db.from("audit_log").insert({ source: "email", level: "error", title: "Daily email didn't go out today",
+      detail: "It was tried at 7:45 AM and every 15 minutes until 8:45 AM Central without going out, so there's no email today (the rule is: none after 8:45)." });
+    return "gave up";
+  }
+  const token = Deno.env.get("GITHUB_DISPATCH_TOKEN");
+  if (!token) return "no GITHUB_DISPATCH_TOKEN";
+  const r = await (d.fetch ?? fetch)("https://api.github.com/repos/BrockStien/Sports-Email/actions/workflows/daily-sports-email.yml/dispatches", {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "sports-digest-watcher" },
+    body: JSON.stringify({ ref: "main", inputs: { only_if_unsent: "true" } }),
+  });
+  if (r.status !== 204) {
+    await d.db.from("audit_log").insert({ source: "email", level: "warn", title: "Couldn't start the daily email", detail: `GitHub said ${r.status} at ${Math.floor(c.mins / 60)}:${String(c.mins % 60).padStart(2, "0")} Central. Trying again in 15 minutes (until 8:45).` });
+    return `start failed ${r.status}`;
+  }
+  return `started (try ${EMAIL_TRIES.indexOf(c.mins) + 1} of ${EMAIL_TRIES.length})`;
+}
+
 // ---- Season dates (table league_seasons; the Pick'em leaderboards count each pick in its league's season)
 export const SEASON_PATHS: Record<string, string> = { nfl: "football/nfl", cfb: "football/college-football", nba: "basketball/nba",
   cbb: "basketball/mens-college-basketball", nhl: "hockey/nhl", mlb: "baseball/mlb", wnba: "basketball/wnba" };

@@ -187,18 +187,7 @@ Deno.serve(async (req) => {
       detail: `ESPN's scoreboard didn't load, so ${lg} scores came from the league's own feed. Latest: ${x.last}`.slice(0, 600), at: x.first });
   } catch { /* the log is best-effort */ }
 
-  // Self-repair: start a skipped daily email (?autosend_test=1 forces a try now, which skips if today's already went out).
-  try {
-    const forceTry = new URL(req.url).searchParams.get("autosend_test") === "1";
-    const a = await emailAutoSend(db, now, forceTry);
-    if (a.started) {
-      log.push({ source: "watchdog", level: "warn", title: forceTry ? "Test: started the daily email (it should skip, already sent)" : "Daily email hadn't gone out: started it", detail: "GitHub skipped the scheduled run, so the watchdog started it. It checks first and won't send twice." });
-      if (!forceTry) alerts.push({ title: "📧 Daily email was late: I started it", body: "GitHub skipped this morning's run, so the watchdog started it. It should arrive in a minute or two." });
-    } else if (!/not set up|outside|already/.test(a.why)) {
-      log.push({ source: "watchdog", level: "error", title: "Couldn't start the daily email", detail: a.why });
-      alerts.push({ title: "⚠️ Sports Digest: couldn't start the late daily email", body: a.why });
-    }
-  } catch (e) { log.push({ source: "watchdog", level: "warn", title: "Email self-repair failed", detail: String(e).slice(0, 300) }); }
+  // The daily email is started (7:45–8:45 AM Central) by the minute checker, server/notify.ts dailyEmailRun.
 
   if (test) log.push({ source: "watchdog", level: "info", title: "Test notification sent (phone and email)", detail: results.map(r => `${r.name} ${r.ok ? "✓" : "✗"}`).join(", ") });
   if (test) alerts.push({ title: "🛡️ Sports Digest watchdog is on", body: `Checking every 10 minutes. Right now: ${results.map(r => `${r.name} ${r.ok ? "✓" : "✗"}`).join(", ")}.` });
