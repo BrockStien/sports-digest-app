@@ -873,7 +873,6 @@ export function forContest(post: Post | null, contest?: string): Post | null {
   const title = post.kind === "lock" ? `🔒 ${name} picks locked` : post.kind === "upset" ? `🎯 ${name} upset alert` : post.title.replace(/^🏆 /, `🏆 ${name} · `);
   return { ...post, title, contest };
 }
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const first = (n: string) => (n || "Someone").trim().split(/\s+/)[0];
 export function joinNames(ns: string[]) { return ns.length <= 1 ? (ns[0] ?? "") : ns.length === 2 ? `${ns[0]} and ${ns[1]}` : `${ns.slice(0, -1).join(", ")} and ${ns.at(-1)}`; }
 
@@ -1146,7 +1145,7 @@ async function socialRun(d: Deps, log: any, outbox: { userId: string; payload: a
         const over = evs.length > 0 && evs.every(e => { const st = e.competitions?.[0]?.status?.type ?? e.status?.type ?? {}; return st.state === "post" || /POSTPONED|CANCELED/.test(st.name ?? ""); });
         if (!over) continue;
         const first = Math.min(...evs.map(e => Date.parse(e.date)).filter(Number.isFinite));
-        if (await weeklyWinner(d, g.id, contest, period, officialLabel(contest, type, week), first, log, false, outbox, async () => eligibleFrom(evs, contest))) await seenSet(d, [{ key, value: "1" }]);
+        if (await weeklyWinner(d, g.id, contest, period, officialLabel(contest, type, week), first, log, false, outbox, () => Promise.resolve(eligibleFrom(evs, contest)))) await seenSet(d, [{ key, value: "1" }]);
       }
     }
   }

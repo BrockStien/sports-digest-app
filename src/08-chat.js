@@ -191,7 +191,6 @@
 
   // ---- One group: its threads (or one thread)
   async function renderGroup() {
-    const view = document.getElementById("view");
     const id = state.chat.groupId;
     await loadGroups();                     // always re-check: you may have been removed
     if (state.chat.groupId !== id) return;  // moved on while loading

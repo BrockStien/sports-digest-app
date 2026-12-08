@@ -45,7 +45,7 @@ export async function handle(req: Request): Promise<Response> {
     if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
     cache.set(key, { at: Date.now(), status: 200, body });
     return reply(200, body);
-  } catch (e) {
+  } catch {
     return reply(504, JSON.stringify({ error: "ESPN didn't answer" }), { "Cache-Control": "no-store" });
   }
 }

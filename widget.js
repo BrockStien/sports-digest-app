@@ -212,17 +212,6 @@ async function accountTeams() {
   }
 }
 
-async function ask(title, message, placeholder, keyboard, button) {
-  const a = new Alert();
-  a.title = title; a.message = message;
-  const f = a.addTextField(placeholder, "");
-  if (keyboard === "email") f.setEmailAddressKeyboard();
-  if (keyboard === "number") f.setNumberPadKeyboard();
-  a.addAction(button);
-  a.addCancelAction("Cancel");
-  const i = await a.presentAlert();
-  return i === -1 ? null : a.textFieldValue(0).trim();
-}
 async function tell(title, message) {
   const a = new Alert(); a.title = title; a.message = message; a.addAction("OK"); await a.presentAlert();
 }

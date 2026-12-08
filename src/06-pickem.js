@@ -247,7 +247,7 @@
     if (w) {
       const lg = pk.contest, max = (PK_WEEKLY[lg].max || {})[w.type] || 18;
       const label = `${SEASON_TYPE[w.type] ? SEASON_TYPE[w.type] + " · " : ""}Week ${w.week}`;
-      const picked = w.games.filter(gm => mine.has(gm.key)).length, open = w.games.filter(gm => gm.state === "pre" && +gm.start > Date.now()).length;
+      const picked = w.games.filter(gm => mine.has(gm.key)).length;
       return `<div class="pk-week">
         <button type="button" class="icon-btn" data-wk="${esc(lg)}" data-dir="-1" ${w.week <= 1 ? "disabled" : ""} aria-label="Previous week">‹</button>
         <div class="pk-week-t"><div class="kicker">${esc(LEAGUE[lg].name)}${lg === "cfb" ? " · Top 25 games" : ""}</div><b>${esc(label)}</b>
@@ -255,7 +255,7 @@
         <button type="button" class="icon-btn" data-wk="${esc(lg)}" data-dir="1" ${w.week >= max ? "disabled" : ""} aria-label="Next week">›</button></div>`;
     }
     if (!pk.cal) return "";
-    const off = pk.cal.off, picked = pk.games.filter(gm => mine.has(gm.key)).length, open = pk.games.filter(gm => gm.state === "pre" && +gm.start > Date.now()).length;
+    const off = pk.cal.off, picked = pk.games.filter(gm => mine.has(gm.key)).length;
     return `<div class="pk-week">
       <button type="button" class="icon-btn" data-cal="-1" ${off <= pkMinOff(state.pkGroup, pk) ? "disabled" : ""} aria-label="Previous week">‹</button>
       <div class="pk-week-t"><div class="kicker">${off === 0 ? "This week" : off === 1 ? "Next week" : off === -1 ? "Last week" : off < 0 ? `${-off} weeks ago` : `In ${off} weeks`}</div><b>${esc(pkCalLabel(pk.cal.ymd))}</b>
