@@ -3036,6 +3036,17 @@
     const extra = ot ? `–${ot}` : tie ? `–${tie}` : "";
     return { n: games.length, rec: `${w}–${l}${extra}`, res };
   }
+  // Open / folded choices for Games-tab sections: kept for today only (tomorrow starts fresh).
+  const todayKey = () => new Date().toLocaleDateString("en-CA");
+  function gamesSecOpen(key, dflt) {
+    const s = store.get("secOpen") || {};
+    return s.day === todayKey() && key in (s.m || {}) ? !!s.m[key] : dflt;
+  }
+  function setGamesSecOpen(key, open) {
+    const s = store.get("secOpen") || {};
+    const m = s.day === todayKey() ? { ...(s.m || {}) } : {};
+    m[key] = open; store.set("secOpen", { day: todayKey(), m });
+  }
   function paintRecap() {
     const el = document.getElementById("recap");
     if (!el) return;
@@ -3046,7 +3057,7 @@
     const rows = (sc.mine || []).map(t => ({ t, x: recapTeam(t, sc.teams[`${t.league}:${t.id}`], wk) })).filter(r => r.x.n > 0);
     if (!rows.length) { el.innerHTML = ""; return; }   // nobody played: no section
     // Folds open / closed like the league sections (remembered on this phone with them).
-    const closed = !(store.get("leagueOpen") || {}).recap;   // folded unless you opened it
+    const closed = !gamesSecOpen("recap", false);   // folded unless you opened it today
     el.innerHTML = `<details class="card league-sec recap" data-league-sec="recap" ${closed ? "" : "open"}>
       <summary class="card-head"><span>📅 Last week</span><span>${esc(wk.label)} · ${rows.length} team${rows.length === 1 ? "" : "s"} <span class="chev">▾</span></span></summary>
       ${rows.map(({ t, x }) => `<div class="row recap-row" data-team="${esc(t.league)}:${esc(t.id)}" role="button" tabindex="0">
@@ -3056,7 +3067,7 @@
     </details>`;
     const dt = el.querySelector("details");
     dt.addEventListener("toggle", () => {
-      const m = { ...(store.get("leagueOpen") || {}) }; m.recap = dt.open; store.set("leagueOpen", m);
+      setGamesSecOpen("recap", dt.open);
       if (!dt.open) { const top = dt.getBoundingClientRect().top; if (top < 0) window.scrollBy(0, top - 12); }
     });
   }
@@ -3151,9 +3162,10 @@
       games.sort((a, b) => (b.fav - a.fav) || (order[a.g.state] - order[b.g.state]) || ((a.g.start || 0) - (b.g.start || 0)));
       shown += games.length;
       const unit = { fight: "card", golf: "tournament", race: "race" }[lg.kind] || "game";
-      // Each league folds open/closed with a tap on its header. Folded to start; one you open stays open (on this phone).
-      const closed = !(store.get("leagueOpen") || {})[lg.key];
+      // Each league folds open/closed with a tap on its header. It opens by itself when one of your teams is in it;
+      // otherwise it starts folded. A tap open or closed sticks for the rest of the day (on this phone).
       const liveN = games.filter(x => x.g.state === "in").length, favN = games.filter(x => x.fav).length;
+      const closed = !gamesSecOpen(`${state.day}:${lg.key}`, favN > 0);
       html += `<details class="card league-sec" data-league-sec="${esc(lg.key)}" ${closed ? "" : "open"}>
         <summary class="card-head"><span>${esc(lg.name)}</span><span>${games.length} ${unit}${games.length === 1 ? "" : "s"}${liveN ? ` · <span class="live">${liveN} live</span>` : ""}${favN ? ` · ★${favN}` : ""} <span class="chev">▾</span></span></summary>
         ${games.map(x => x.g.kind === "fight" ? cardRow(x.g, x.fav, s) : isEvent(x.g) ? eventRow(x.g, x.fav, s) : gameRow(x.g, x.fav, s)).join("")}
@@ -3173,7 +3185,7 @@
     box.querySelectorAll("[data-discuss]").forEach(b => b.onclick = () => discuss(b.dataset.discuss));
     box.querySelectorAll("[data-all]").forEach(b => b.onclick = () => { state.forceMine = { ...(state.forceMine || {}), [state.day]: false }; renderToday(); });
     box.querySelectorAll("details[data-league-sec]").forEach(dt => dt.addEventListener("toggle", () => {
-      const m = { ...(store.get("leagueOpen") || {}) }; m[dt.dataset.leagueSec] = dt.open; store.set("leagueOpen", m);
+      setGamesSecOpen(`${state.day}:${dt.dataset.leagueSec}`, dt.open);
       // Closed it from the pinned name partway down: bring the (now short) section back into view.
       if (!dt.open) { const top = dt.getBoundingClientRect().top; if (top < 0) window.scrollBy(0, top - 12); }
     }));
