@@ -3046,7 +3046,7 @@
     const rows = (sc.mine || []).map(t => ({ t, x: recapTeam(t, sc.teams[`${t.league}:${t.id}`], wk) })).filter(r => r.x.n > 0);
     if (!rows.length) { el.innerHTML = ""; return; }   // nobody played: no section
     // Folds open / closed like the league sections (remembered on this phone with them).
-    const closed = (store.get("leagueClosed") || {}).recap;
+    const closed = !(store.get("leagueOpen") || {}).recap;   // folded unless you opened it
     el.innerHTML = `<details class="card league-sec recap" data-league-sec="recap" ${closed ? "" : "open"}>
       <summary class="card-head"><span>📅 Last week</span><span>${esc(wk.label)} · ${rows.length} team${rows.length === 1 ? "" : "s"} <span class="chev">▾</span></span></summary>
       ${rows.map(({ t, x }) => `<div class="row recap-row" data-team="${esc(t.league)}:${esc(t.id)}" role="button" tabindex="0">
@@ -3056,7 +3056,7 @@
     </details>`;
     const dt = el.querySelector("details");
     dt.addEventListener("toggle", () => {
-      const m = { ...(store.get("leagueClosed") || {}) }; m.recap = !dt.open; store.set("leagueClosed", m);
+      const m = { ...(store.get("leagueOpen") || {}) }; m.recap = dt.open; store.set("leagueOpen", m);
       if (!dt.open) { const top = dt.getBoundingClientRect().top; if (top < 0) window.scrollBy(0, top - 12); }
     });
   }
@@ -3151,8 +3151,8 @@
       games.sort((a, b) => (b.fav - a.fav) || (order[a.g.state] - order[b.g.state]) || ((a.g.start || 0) - (b.g.start || 0)));
       shown += games.length;
       const unit = { fight: "card", golf: "tournament", race: "race" }[lg.kind] || "game";
-      // Each league folds open/closed with a tap on its header (remembered on this phone).
-      const closed = (store.get("leagueClosed") || {})[lg.key];
+      // Each league folds open/closed with a tap on its header. Folded to start; one you open stays open (on this phone).
+      const closed = !(store.get("leagueOpen") || {})[lg.key];
       const liveN = games.filter(x => x.g.state === "in").length, favN = games.filter(x => x.fav).length;
       html += `<details class="card league-sec" data-league-sec="${esc(lg.key)}" ${closed ? "" : "open"}>
         <summary class="card-head"><span>${esc(lg.name)}</span><span>${games.length} ${unit}${games.length === 1 ? "" : "s"}${liveN ? ` · <span class="live">${liveN} live</span>` : ""}${favN ? ` · ★${favN}` : ""} <span class="chev">▾</span></span></summary>
@@ -3173,7 +3173,7 @@
     box.querySelectorAll("[data-discuss]").forEach(b => b.onclick = () => discuss(b.dataset.discuss));
     box.querySelectorAll("[data-all]").forEach(b => b.onclick = () => { state.forceMine = { ...(state.forceMine || {}), [state.day]: false }; renderToday(); });
     box.querySelectorAll("details[data-league-sec]").forEach(dt => dt.addEventListener("toggle", () => {
-      const m = { ...(store.get("leagueClosed") || {}) }; m[dt.dataset.leagueSec] = !dt.open; store.set("leagueClosed", m);
+      const m = { ...(store.get("leagueOpen") || {}) }; m[dt.dataset.leagueSec] = dt.open; store.set("leagueOpen", m);
       // Closed it from the pinned name partway down: bring the (now short) section back into view.
       if (!dt.open) { const top = dt.getBoundingClientRect().top; if (top < 0) window.scrollBy(0, top - 12); }
     }));
