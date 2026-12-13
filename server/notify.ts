@@ -35,6 +35,8 @@ export type Game = {
   period: number; clock: string; start: number; tbd: boolean; postponed: boolean;
   home: Team; away: Team; tv: string; link: string; plays?: Play[]; summary?: any;
   src?: "nhl" | "mlb";   // set when the game came from a league's own feed because ESPN failed
+  note?: string;          // ESPN's label for the game, e.g. "Super Bowl LX", "Stanley Cup Final - Game 6", "SEC Championship"
+  seriesDone?: boolean;   // playoff series: ESPN says it's over ("CAR wins series 4-2")
 };
 export type Play = { id: string; text: string; type: string; yards: number; team: string; strength?: string };
 
@@ -68,6 +70,7 @@ export function parseScoreboard(json: any, league: string): Game[] {
       postponed: ["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_SUSPENDED"].includes(type.name),
       home, away, tv,
       link: ((e.links ?? []).find((l: any) => (l.rel ?? []).includes("summary")) ?? {}).href ?? "",
+      note: String(((comp.notes ?? [])[0] ?? {}).headline ?? ""), seriesDone: comp.series?.completed === true,
     });
   }
   return out;
@@ -200,7 +203,7 @@ export function isQuiet(q: { tz: string; start: number; end: number } | undefine
   return q.start < q.end ? h >= q.start && h < q.end : h >= q.start || h < q.end;
 }
 // During quiet hours only finals, the morning summary and perfect-week news come through.
-export const QUIET_OK = new Set(["final", "digest"]);
+export const QUIET_OK = new Set(["final", "digest", "title"]);
 
 export function follows(u: User, g: Game): boolean {
   if (!u.leagues.includes(g.league)) return false;
@@ -224,12 +227,13 @@ export type GameState = {
   lo?: number; hi?: number; cbH?: boolean; cbA?: boolean; ot?: boolean; upset?: boolean; brk?: string; nohit?: boolean;
   vids?: string[]; ms?: string[]; bigN?: number;
   pl?: boolean;   // big-game check for followed players done (after the final)
+  title?: boolean; // title alert sent
 };
-export type Alert = { pid?: string; who?: string;   // player alerts: ESPN player id / player name (milestones)
+export type Alert = { pid?: string; who?: string; champ?: string;   // champ: the title winner's team id (only their fans get it)   // player alerts: ESPN player id / player name (milestones)
   result?: boolean;   // a golf, race or fight result: comes through during quiet hours like a final
  
   kind: "start" | "score" | "final" | "big" | "close" | "digest" | "highlight" | "milestone" | "drama" | "period"
-      | "news" | "schedule" | "standings" | "tickets" | "event" | "player";
+      | "news" | "schedule" | "standings" | "tickets" | "event" | "player" | "title";
   game: Game | null; title: string; body: string; tag: string; topic?: string; onlyUser?: string; url?: string;
 };
 
@@ -376,6 +380,18 @@ export function gameEvents(g: Game, prev: GameState | undefined): { alerts: Aler
     }
   }
 
+  // Won a title: one alert for the winner's fans, with a link to champions gear.
+  if (g.state === "post" && !prev?.title && !firstLook) {
+    const t = titleWon(g);
+    if (t) {
+      next.title = true;
+      const w = g.home.score > g.away.score ? g.home : g.away, l = w === g.home ? g.away : g.home;
+      alerts.push({ kind: "title", game: g, champ: w.id, tag: `title-${g.key}`, url: champGearUrl(g.league, w, t),
+        title: `🏆 ${w.full} are ${t}!`,
+        body: `${w.name} ${w.score}, ${l.name} ${l.score}${g.note ? ` (${g.note})` : ""}. Celebrate with official champions gear →` });
+    }
+  }
+
   // Big plays from the play-by-play (football, baseball). First look just records what's there.
   if (g.plays && g.state === "in") {
     const seen = new Set(prev?.seen ?? []);
@@ -440,6 +456,38 @@ export function milestonesFor(league: string, summary: any): { key: string; text
     }
   }
   return out;
+}
+
+// ---- Titles. ESPN labels the deciding games: "Super Bowl LX", "Stanley Cup Final - Game 6" (with the series marked
+// over), "NBA Finals", "World Series", "College Football Playoff National Championship", "FCS Championship",
+// "SEC Championship" (college football conference title games), "Mountain West Championship - Final" (college
+// basketball conference tournaments). Semifinals and earlier rounds have their own labels and don't count.
+export function titleWon(g: Game): string | null {
+  const n = (g.note ?? "").trim();
+  if (g.state !== "post" || !n || g.home.score === g.away.score) return null;
+  if (/semifinal|quarterfinal|first round|second round|round of|regional|sweet|elite|wild card|divisional/i.test(n)) return null;
+  if (g.league === "nfl") return /^Super Bowl\b/i.test(n) ? "Super Bowl champions" : null;
+  const series: Record<string, [RegExp, string]> = { nhl: [/^Stanley Cup Final\b/i, "Stanley Cup champions"], nba: [/^NBA Finals\b/i, "NBA champions"],
+    wnba: [/^WNBA Finals\b/i, "WNBA champions"], mlb: [/^World Series\b/i, "World Series champions"] };
+  if (series[g.league]) return series[g.league][0].test(n) && g.seriesDone ? series[g.league][1] : null;
+  if (/National Championship/i.test(n)) return "national champions";
+  if (g.league === "cfb") {
+    if (/^FCS Championship$/i.test(n)) return "FCS national champions";
+    const m = /^(.+?) Championship(?: Game)?$/i.exec(n);   // "SEC Championship", "Big Ten Championship"
+    return m && !/bowl/i.test(m[1]) ? `${m[1]} champions` : null;
+  }
+  if (g.league === "cbb") {
+    const m = /^(.+?) (?:Championship|Tournament) - Final$/i.exec(n);   // "Mountain West Championship - Final"
+    return m ? `${m[1]} tournament champions` : null;
+  }
+  return null;
+}
+// Where champions gear is sold: the league's official shop for the team (pro), or a shopping search (college).
+export function champGearUrl(league: string, w: Team, title: string): string {
+  const slug = w.full.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const shop: Record<string, string> = { nhl: "https://shop.nhl.com/", nfl: "https://www.nflshop.com/", mlb: "https://www.mlbshop.com/", nba: "https://store.nba.com/", wnba: "https://store.wnba.com/" };
+  if (shop[league]) return shop[league] + slug;
+  return `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(`${w.full} ${title.replace(/ champions$/, "")} champions gear`)}`;
 }
 
 // ---- Followed players: a "big game" line once the game is final.
@@ -1370,6 +1418,7 @@ export async function run(d: Deps) {
     for (const a of [...alerts, ...st.alerts]) {
       for (const u of users) {
         if (a.onlyUser && a.onlyUser !== u.id) continue;
+        if (a.kind === "title") { if (favSide(u, g)?.id === a.champ && u.notify_final) outbox.push({ user: u, alert: a }); continue; }
         if (a.kind === "player") { if ((u.players ?? []).some(p => p.id === a.pid && p.league === g.league)) outbox.push({ user: u, alert: a }); continue; }
         const fanOfPlayer = a.kind === "milestone" && a.who && u.notify_milestones && (u.players ?? []).some(p => p.league === g.league && p.name === a.who);
         if ((follows(u, g) && wants(u, a)) || fanOfPlayer) { if (!outbox.some(o => o.user === u && o.alert === a)) outbox.push({ user: u, alert: a }); }

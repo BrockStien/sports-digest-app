@@ -1,6 +1,6 @@
 // Lets the app open instantly, work as an installed app, and show notifications.
 // Bump VERSION whenever you change app files so phones pick up the update.
-const VERSION = "sd-v105";
+const VERSION = "sd-v106";
 const SHELL = [
   "./", "index.html", "style.css", "app.js", "config.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png",
@@ -57,6 +57,8 @@ self.addEventListener("push", event => {
 self.addEventListener("notificationclick", event => {
   event.notification.close();
   const url = new URL((event.notification.data && event.notification.data.url) || "./#games", self.location.href).href;
+  // A link outside the app (e.g. a team shop after a title) opens in the browser; it never replaces the app.
+  if (new URL(url).origin !== self.location.origin) { event.waitUntil(self.clients.openWindow(url)); return; }
   event.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     for (const w of wins) {
