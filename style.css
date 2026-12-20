@@ -890,18 +890,12 @@ body.hdr-hide #view .chat-head .brand-head { box-shadow: 0 3px 0 var(--brand-blu
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .card-head .stand-final { color: #ffc46b; } }
 :root[data-theme="dark"] .card-head .stand-final { color: #ffc46b; }
 
-/* ---- My Teams: Leagues & teams dropdown ---- */
-.lt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.lt-head .label { padding-top: 8px; flex: none; }
-.lt-btn { appearance: none; display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 72%; text-align: right; font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 7px 10px; cursor: pointer; }
-.lt.open .lt-btn { border-color: var(--accent); }
-.lt-sum { display: flex; flex-direction: column; min-width: 0; font-size: 14px; line-height: 1.4; }
+/* ---- My Teams: Leagues & teams (same card as the Settings sections) ---- */
+.lt-sum { display: flex; flex-direction: column; min-width: 0; }
 .lt-sum span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lt-sum .muted { font-size: 13px; }
-.lt-chev { color: var(--muted); font-size: 18px; transition: transform .15s; }
-.lt.open .lt-chev { transform: rotate(180deg); }
-.lt-panel { margin-top: 8px; border: 1.5px solid var(--accent); border-radius: 10px; background: var(--card); padding: 8px 0 4px; }
-.lt-panel .search-wrap { margin: 0 10px 6px; }
+.lt.set-group { margin-top: 4px; }
+.lt-panel { padding: 10px 0 6px; }
+.lt-panel .search-wrap { margin: 0 14px 6px; }
 .lt-grp { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: .05em; text-transform: uppercase; padding: 10px 12px 2px; border-top: 1px solid var(--rule); }
 .lt-grp:first-child { border-top: 0; }
 .lt-lg { appearance: none; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; background: none; border: 0; padding: 9px 12px; font: inherit; font-size: 15px; color: var(--muted); text-align: left; cursor: pointer; }

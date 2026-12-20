@@ -850,19 +850,18 @@
         <input id="name" type="text" maxlength="60" autocomplete="given-name" value="${esc(d.name)}">
       </div>
 
-      <div class="field lt" id="lt">
-        <div class="lt-head"><span class="label">Leagues &amp; teams</span>
-          <button type="button" class="lt-btn" id="ltBtn" aria-expanded="false" aria-controls="ltPanel"><span class="lt-sum" id="ltSum"></span><span class="lt-chev" aria-hidden="true">⌄</span></button></div>
-        <div class="lt-panel hidden" id="ltPanel">
+      <details class="card set-group lt" id="lt">
+        <summary id="ltBtn"><span class="sg-icon">🏆</span><span class="sg-t"><b>Leagues &amp; teams</b><span class="lt-sum" id="ltSum"></span></span><span class="chev">›</span></summary>
+        <div class="sg-body lt-panel" id="ltPanel">
           <div class="search-wrap">
             <input id="teamSearch" type="search" placeholder="🔍 Find a team or player" autocomplete="off" enterkeyhint="search" aria-label="Find a team or player">
             <div class="results hidden" id="results"></div>
           </div>
           <div id="ltList" class="lt-list"></div>
           <div class="lt-foot"><button type="button" class="btn link" id="ltDone">Done</button></div>
+          <p class="error hidden" id="leagueErr">Pick at least one league.</p>
         </div>
-        <p class="error hidden" id="leagueErr">Pick at least one league.</p>
-      </div>
+      </details>
       ${first ? "" : `<button type="button" class="card set-link" id="openSettings"><span class="sg-icon">⚙︎</span><span class="sg-t"><b>Settings</b><span class="small muted">Email, alerts, calendar, phone & widget, appearance, account</span></span><span class="chev">›</span></button>`}
       </div>
 
@@ -1033,18 +1032,16 @@
     if (!box) return;
     const d = state.draft, pl = state.sub ? myPlayers().filter(p => d.leagues.includes(p.league)) : [];
     const teams = more(visibleFavs(d).map(shortFav)), players = more(pl.map(p => lastName(p.name)));
-    box.innerHTML = `<span>${esc(more(d.leagues.map(k => LG_SHORT[k] || LEAGUE[k].name)) || "Pick your leagues")}</span>`
-      + `<span class="muted">${esc(teams || "No favorite teams yet")}</span>`
-      + (players ? `<span class="muted">★ ${esc(players)}</span>` : "");
+    box.innerHTML = `<span class="small muted">${esc(more(d.leagues.map(k => LG_SHORT[k] || LEAGUE[k].name)) || "Pick your leagues")}</span>`
+      + `<span class="small muted">${esc(teams || "No favorite teams yet")}</span>`
+      + (players ? `<span class="small muted">★ ${esc(players)}</span>` : "");
   }
   function paintLT() {
     paintLTSummary();
-    const panel = document.getElementById("ltPanel"), btn = document.getElementById("ltBtn");
-    if (!panel || !btn) return;
+    const det = document.getElementById("lt");
+    if (!det) return;
     const L = ltState();
-    panel.classList.toggle("hidden", !L.open);
-    btn.setAttribute("aria-expanded", String(L.open));
-    document.getElementById("lt").classList.toggle("open", L.open);
+    if (det.open !== L.open) det.open = L.open;
     if (L.open) paintLTList();
   }
   const ltAvatar = (p, line) => {
@@ -1189,9 +1186,10 @@
   function wireLT(first) {
     const L = ltState();
     if (first) L.open = true;   // first-time setup: open, so nobody misses picking leagues
-    const toggle = open => { L.open = open; if (!open) L.add = ""; paintLT(); };
-    document.getElementById("ltBtn").onclick = () => toggle(!L.open);
-    document.getElementById("ltDone").onclick = () => { toggle(false); document.getElementById("ltBtn").focus(); };
+    // Opens and closes like the Settings sections (tap the card; Done at the bottom closes it too).
+    const det = document.getElementById("lt");
+    det.addEventListener("toggle", () => { if (det.open === L.open) return; L.open = det.open; if (!det.open) L.add = ""; paintLT(); });
+    document.getElementById("ltDone").onclick = () => { L.open = false; L.add = ""; paintLT(); det.scrollIntoView({ block: "nearest" }); document.getElementById("ltBtn").focus(); };
     const search = document.getElementById("teamSearch");
     search.oninput = () => paintResults(search.value);
     search.onfocus = () => loadTeams(LEAGUES.map(l => l.key)).then(() => paintResults(search.value));   // every sport, not just checked ones
