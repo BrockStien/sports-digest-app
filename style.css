@@ -481,7 +481,20 @@ tr.tap td.tm::after { content: " ›"; }
 .pk-week .icon-btn:disabled { opacity: .3; }
 .pk-day { font-weight: 700; font-size: 14px; margin: 14px 2px 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .tl-team { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.tl-team:active .nm { text-decoration: underline; }
+/* Tappable things look tappable (Dec 19): a small gray › after team names that open the team page,
+   and a light highlight on whatever is pressed. */
+.recap-row .recap-t b::after, .gp-team .gp-name::after { content: " \203A"; color: var(--muted); font-weight: 400; }
+/* Game rows: the name may be cut short with "…" on a narrow phone, so the › sits outside it and always shows. */
+.tl-team .nm { flex: 0 1 auto; }
+.tl-team::after { content: "\203A"; flex: none; color: var(--muted); font-weight: 400; margin-left: -2px; }
+.pk-logo { position: relative; }
+.pk-logo::after { content: "\203A"; position: absolute; right: 3px; bottom: 1px; font-size: 13px; font-weight: 700; line-height: 1; color: var(--muted); }
+.tl-team, .gp-team, .team-link, .recap-row, .pk-logo, .pk-pick, tr.tap td { -webkit-tap-highlight-color: transparent; transition: background-color .12s; }
+.tl-team:active, .gp-team:active, .team-link:active, .recap .recap-row:active, .pk-pick:active:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 10px; }
+.pk-logo:active { background-color: color-mix(in srgb, var(--accent) 12%, transparent); }
+tr.tap:active td { background-color: color-mix(in srgb, var(--accent) 12%, transparent); }
+.row.tap-game { -webkit-tap-highlight-color: transparent; transition: background-color .12s; }
+.row.tap-game:active:not(:has(.tl-team:active, a:active, button:active, summary:active)) { background-color: color-mix(in srgb, var(--accent) 6%, var(--card)); }
 .auto-all { margin: 0 0 12px; }
 .next-season { display: flex; gap: 8px; align-items: flex-start; }
 .tp-sec > summary { cursor: pointer; list-style: none; }
