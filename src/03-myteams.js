@@ -830,7 +830,7 @@
       // The phone still has a sign-up, but it's dead: swap it for a fresh one.
       let suspect = false;
       try { const { data } = await sb.from("push_subscriptions").select("suspect_at").eq("endpoint", sub.endpoint).maybeSingle(); suspect = !!data?.suspect_at; } catch { /* offline */ }
-      if (!suspect) { if (state.pushLost) { state.pushLost = null; paintPushBanner(); } return; }
+      if (!suspect) { if (state.pushLost) { state.pushLost = null; state.pushSteps = false; state.pushBack = Date.now(); paintPushBanner(); } return; }
       state.pushOldEp = sub.endpoint;
       try { await sub.unsubscribe(); } catch { /* go on */ }
     }
@@ -856,7 +856,11 @@
         how = "repaired";
       } catch { /* the phone wants a tap first */ }
     }
-    if (how === "repaired") { await dropOldSignup(store.get("pushEndpoint")); state.pushLost = null; }   // the old one is dead: stop sending to it
+    if (how === "repaired") {
+      await dropOldSignup(store.get("pushEndpoint"));                 // the old one is dead: stop sending to it
+      if (state.pushLost) { state.pushBack = Date.now(); requestTestAlert().catch(() => {}); }   // it was showing a banner: confirm it's fixed
+      state.pushLost = null; state.pushSteps = false;
+    }
     else state.pushLost = how;
     // Signing out turns this phone's alerts off; signing back in turns them back on (that's not the phone dropping them).
     if (!(how === "repaired" && store.get("pushSignedOut"))) { try { await sb.rpc("log_push_repair", { how }); } catch { /* not critical */ } }
@@ -865,29 +869,90 @@
   }
 
   // The Games tab's banner when this phone's alerts got switched off by the phone (not by them).
+  //  "needs-tap": the phone dropped them; one tap puts them back.
+  //  "blocked":   they're off in the phone's own Settings; tap for the steps, then Check again.
+  //  Either way "Keep them off" makes it go away for good (same as Turn off in My Teams).
+  //  After they come back on, a short "Alerts are back on" note shows, then fades.
   function paintPushBanner() {
     const box = document.getElementById("pushLost");
     if (!box) return;
-    if (!state.pushLost) { box.innerHTML = ""; return; }
-    box.innerHTML = state.pushLost === "blocked"
-      ? `<div class="card push-lost"><b>🔕 Your phone turned off Sports Digest alerts</b><p class="small">Turn them back on in ${isIOS ? "<strong>Settings › Notifications › Sports Digest</strong>" : "your browser's site settings"} (Allow Notifications).</p></div>`
-      : `<div class="card push-lost"><b>🔕 Your phone switched off your alerts</b><p class="small">You didn't turn them off, so let's put them back.</p>
-         <button class="btn primary block" id="pushBack">🔔 Turn alerts back on</button></div>`;
-    const b = box.querySelector("#pushBack");
-    if (b) b.onclick = async () => { b.disabled = true; b.textContent = "Turning on…"; await phoneOn(); await keepPhoneOn(true); };
+    const keep = `<button class="btn link push-keep" type="button" data-pushkeep>Keep them off</button>`;
+    if (!state.pushLost) {
+      const back = state.pushBack && Date.now() - state.pushBack < 5000;
+      box.innerHTML = back ? `<div class="card push-back"><b>🔔 Alerts are back on</b><p class="small">A test alert is on its way to this phone.</p></div>` : "";
+      if (back) setTimeout(() => {
+        const c = box.querySelector(".push-back");
+        if (c) { c.classList.add("fade"); setTimeout(() => { state.pushBack = 0; if (!state.pushLost) box.innerHTML = ""; }, 600); }
+      }, Math.max(0, 5000 - (Date.now() - state.pushBack)));
+      return;
+    }
+    const settings = isIOS ? "Settings" : "your browser's settings";
+    if (state.pushLost === "blocked" && !state.pushSteps) {
+      box.innerHTML = `<div class="card push-lost">
+        <button class="push-open" type="button" id="pushSteps"><b>🔕 Alerts are off in your ${isIOS ? "iPhone's Settings" : "browser's settings"}</b><span class="chev" aria-hidden="true">›</span></button>
+        <p class="small">Tap to see how to turn them back on.</p>${keep}</div>`;
+    } else if (state.pushLost === "blocked") {
+      box.innerHTML = `<div class="card push-lost"><b>🔕 Alerts are off in your ${isIOS ? "iPhone's Settings" : "browser's settings"}</b>
+        <ol class="push-steps">${isIOS
+          ? "<li>Open the <b>Settings</b> app</li><li>Tap <b>Notifications</b></li><li>Tap <b>Sports Digest</b></li><li>Turn on <b>Allow Notifications</b></li>"
+          : `<li>Open ${settings} for this site</li><li>Set <b>Notifications</b> to <b>Allow</b></li>`}
+          <li>Come back here and tap <b>Check again</b></li></ol>
+        <button class="btn primary block" type="button" id="pushCheck">✓ Check again</button>${keep}</div>`;
+    } else {
+      box.innerHTML = `<div class="card push-lost"><b>🔕 Your phone switched off your alerts</b><p class="small">You didn't turn them off, so let's put them back.</p>
+        <button class="btn primary block" type="button" id="pushBack">🔔 Turn alerts back on</button>${keep}</div>`;
+    }
+    const steps = box.querySelector("#pushSteps");
+    if (steps) steps.onclick = () => { state.pushSteps = true; paintPushBanner(); };
+    const back = box.querySelector("#pushBack");
+    if (back) back.onclick = async () => { back.disabled = true; back.textContent = "Turning on…"; await turnBackOn(); };
+    const check = box.querySelector("#pushCheck");
+    if (check) check.onclick = async () => {
+      if (Notification.permission === "denied") { toast(`Still off. Follow the steps in ${settings}, then tap Check again.`); return; }
+      check.disabled = true; check.textContent = "Checking…";
+      await turnBackOn();
+    };
+    const k = box.querySelector("[data-pushkeep]");
+    if (k) k.onclick = keepThemOff;
+  }
+
+  // Put alerts back on from the banner, then confirm with a test alert.
+  async function turnBackOn() {
+    await phoneOn();
+    const sub = Notification.permission === "granted" ? await currentSub() : null;
+    if (!sub) { paintPushBanner(); return; }       // the phone said no; phoneOn already explained
+    state.pushLost = null; state.pushSteps = false; state.pushBack = Date.now();
+    await dropOldSignup(sub.endpoint);
+    paintPushBanner();
+    requestTestAlert().catch(() => {});
+  }
+
+  // "Keep them off": their choice, so stop asking (same as Turn off in My Teams).
+  async function keepThemOff() {
+    store.set("pushWanted", false);
+    state.pushLost = null; state.pushSteps = false;
+    paintPushBanner();
+    const ep = store.get("pushEndpoint");
+    await phoneOff(true);
+    if (ep) { try { await sb.from("push_subscriptions").delete().eq("endpoint", ep); } catch { /* gone already */ } }
+    toast("Alerts stay off. Turn them back on anytime in My Teams › Settings › Alerts.");
   }
 
   // "Send a test alert": the server sends one alert to this account's phones right away.
+  async function requestTestAlert() {
+    const { data: { session } } = await sb.auth.getSession();
+    const r = await fetch(CFG.SUPABASE_URL + "/functions/v1/notify?test=1", {
+      method: "POST", headers: { Authorization: "Bearer " + (session?.access_token || ""), apikey: CFG.SUPABASE_ANON_KEY, "Content-Type": "application/json" }, body: "{}",
+    });
+    const j = await r.json().catch(() => ({}));
+    return { ok: r.ok, ...j };
+  }
   async function sendTestAlert() {
     const b = document.getElementById("phoneTest");
     if (b) { b.disabled = true; b.textContent = "Sending…"; }
     try {
-      const { data: { session } } = await sb.auth.getSession();
-      const r = await fetch(CFG.SUPABASE_URL + "/functions/v1/notify?test=1", {
-        method: "POST", headers: { Authorization: "Bearer " + (session?.access_token || ""), apikey: CFG.SUPABASE_ANON_KEY, "Content-Type": "application/json" }, body: "{}",
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) toast(j.error || "Couldn't send a test alert.");
+      const j = await requestTestAlert();
+      if (!j.ok) toast(j.error || "Couldn't send a test alert.");
       else if (!j.sent) toast("No phone is signed up for alerts yet. Tap Turn off, then turn notifications on again.");
       else toast(`Test alert sent${j.phones > 1 ? ` to your ${j.phones} devices` : ""}. It should show up within a few seconds.`);
     } catch { toast("Couldn't send a test alert. Check your connection."); }
