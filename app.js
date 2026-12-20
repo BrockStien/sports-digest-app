@@ -373,6 +373,9 @@
     const linkErr = /error_code=otp_expired|error=access_denied/.test(h)
       ? "That email link has expired or was already used. Sign in, or tap \"Forgot password?\" for a new one." : "";
     if (linkErr) history.replaceState(null, "", location.pathname + location.search);
+    // The email's Unsubscribe link: its own small page, no sign-in needed.
+    const unsub = (h.match(/^#unsub=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i) || [])[1];
+    if (unsub) { history.replaceState(null, "", location.pathname + location.search); return renderUnsub(unsub.toLowerCase()); }
     sb.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY") { state.recovering = true; if (session) renderSetPassword(session.user); return; }
       if (event === "SIGNED_OUT") { stopLive(); state.user = null; state.sub = null; state.isAdmin = false; state.admin = { view: "status", data: null, at: 0, loading: false, err: "", filter: "all", q: "" }; state.chat = { ok: null, groups: null, groupId: null, thread: null, threadTitle: "", members: [], channel: null, poll: null, showSettings: false }; renderSignIn(); }
@@ -386,6 +389,43 @@
     const { data } = await sb.auth.getSession();
     if (data && data.session) await loadAccount(data.session.user);
     else renderSignIn(linkErr, state.invite ? "signup" : "signin");
+  }
+  // Unsubscribe page (from the link at the bottom of every email). The link's private code lets it read and
+  // flip just one setting, "Send me email", for that person. It asks first, so mail scanners that open
+  // every link can't unsubscribe anyone, and offers Undo afterwards.
+  async function renderUnsub(t) {
+    const page = (title, text, buttons, note) => {
+      $app.innerHTML = `<div class="signin unsub">
+        <div class="signin-hero"><img src="icons/icon-512.png?v=2" alt=""><div class="wordmark">Sports Digest</div></div>
+        <h1>${title}</h1><p class="muted">${text}</p>${buttons}${note ? `<p class="small muted unsub-note">${note}</p>` : ""}</div>`;
+    };
+    const call = async action => { try { const { data, error } = await sb.rpc("email_pref", { t, action }); return error ? null : data; } catch { return null; } };
+    const openApp = `<button class="btn block" type="button" id="unsubOpen">Open Sports Digest</button>`;
+    const wireOpen = () => { const b = document.getElementById("unsubOpen"); if (b) b.onclick = () => location.reload(); };
+    const offView = () => {
+      page("You're unsubscribed", "No more Sports Digest emails. Your phone alerts, the app and the widget keep working.",
+        `<button class="btn block" type="button" id="unsubUndo">Undo: keep sending my email</button>`,
+        "You can also turn email back on anytime in My Teams › Settings › Email.");
+      document.getElementById("unsubUndo").onclick = async e => {
+        e.target.disabled = true; e.target.textContent = "Turning email back on…";
+        const r = await call("resume");
+        if (r && r.ok) { page("Email is back on", "You'll keep getting the Sports Digest email.", openApp, ""); wireOpen(); }
+        else { e.target.disabled = false; e.target.textContent = "Undo: keep sending my email"; toast("Couldn't reach Sports Digest. Check your connection and try again."); }
+      };
+    };
+    page("One moment…", "", "", "");
+    const st = await call("status");
+    if (!st) { page("Couldn't reach Sports Digest", "Check your connection, then open the link in the email again.", "", ""); return; }
+    if (!st.ok) { page("This link doesn't work anymore", "Sign in to change your email settings.", openApp, ""); wireOpen(); return; }
+    if (!st.active) return offView();
+    page("Stop the Sports Digest email?", "You won't get the daily or weekly email anymore. Your phone alerts, the app and the widget keep working.",
+      `<button class="btn primary block" type="button" id="unsubStop">Stop emails</button>`, "Changed your mind? Just close this page.");
+    document.getElementById("unsubStop").onclick = async e => {
+      e.target.disabled = true; e.target.textContent = "Stopping…";
+      const r = await call("stop");
+      if (r && r.ok) offView();
+      else { e.target.disabled = false; e.target.textContent = "Stop emails"; toast("Couldn't reach Sports Digest. Check your connection and try again."); }
+    };
   }
   async function loadInvite() {
     try {

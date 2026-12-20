@@ -198,6 +198,10 @@ input.code { letter-spacing: .4em; text-align: center; font-size: 22px; font-var
 .signin { padding-top: calc(64px + env(safe-area-inset-top)); }
 .push-lost { margin: 12px 0 0; padding: 14px; border: 1px solid #f0b429; background: color-mix(in srgb, #f0b429 12%, var(--card)); }
 .push-lost p { margin: 4px 0 10px; }
+.unsub { text-align: center; }
+.unsub h1 { margin-top: 20px; }
+.unsub .btn { margin-top: 8px; }
+.unsub-note { margin-top: 14px; }
 .push-lost .push-open { appearance: none; border: 0; background: none; padding: 0; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
 .push-lost .push-open .chev { font-size: 22px; color: var(--muted); }
 .push-lost .push-steps { margin: 6px 0 12px; padding-left: 22px; line-height: 1.5; }
