@@ -413,7 +413,7 @@
       state.draft.favorite_teams = [...state.invite.favorite_teams];
     } else if (data && store.get("pendingInvite")) { store.set("pendingInvite", null); state.invite = null; }
     if (data && data.theme) applyTheme(data.theme);
-    if (data) syncPhone();          // keep this phone's notification sign-up current
+    if (data) setTimeout(() => keepPhoneOn(true), 1500);   // keep this phone's alerts on (and repair them if the phone dropped them)
     const joinCode = (location.hash.match(/^#join=([0-9a-fA-F]{6,32})$/) || [])[1] || store.get("pendingJoin");
     const chatLink = location.hash.match(/^#chat\/([0-9a-f-]{36})(?:\/([a-z0-9]{2,8}:\d+|general|pickem)(?:\/([a-z]{3,5}))?)?$/);
     const gameLink = (location.hash.match(/^#game\/([a-z]{2,6}:\d{1,14})$/) || [])[1];   // from the widget: one game's page
@@ -936,7 +936,7 @@
       }
     });
     view.querySelector("#setpw").onclick = () => renderSetPassword(state.user);
-    view.querySelector("#signout").onclick = async () => { await phoneOff(true); await sb.auth.signOut({ scope: "local" }); };   /* only this phone: the widget and other devices stay signed in */
+    view.querySelector("#signout").onclick = async () => { store.set("pushSignedOut", true); await phoneOff(true); await sb.auth.signOut({ scope: "local" }); };   /* only this phone: the widget and other devices stay signed in */
     const rm = view.querySelector("#remove");
     if (rm) rm.onclick = removeMe;
   }
@@ -1350,7 +1350,7 @@
       msg(`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
         <div><div style="font-weight:600">🔔 On for this phone</div><span class="small muted">Choose which alerts below.</span></div>
         <button class="btn" id="phoneOff" style="height:40px">Turn off</button></div>`);
-      box.querySelector("#phoneOff").onclick = async () => { await phoneOff(); paintPhone(); toast("Notifications off for this phone."); };
+      box.querySelector("#phoneOff").onclick = async () => { store.set("pushWanted", false); await phoneOff(); paintPhone(); toast("Notifications off for this phone."); };
     } else {
       msg(`<div style="font-weight:600">Get alerts on this phone</div>
         <p class="small muted" style="margin:4px 0 10px">Games starting, scores, big plays and finals for your teams.</p>
@@ -1380,6 +1380,8 @@
         user_agent: navigator.userAgent.slice(0, 200),
       });
       if (error) throw error;
+      store.set("pushWanted", true); store.set("pushEndpoint", j.endpoint);
+      state.pushLost = null; paintPushBanner();
       // If they haven't saved settings yet, the alerts still need a saved account; make sure it exists.
       toast(state.sub ? "Notifications are on for this phone." : "Notifications are on. Tap Start my daily email to finish.");
     } catch (e) {
@@ -1400,7 +1402,73 @@
         endpoint: j.endpoint, user_id: state.user.id, p256dh: j.keys.p256dh, auth: j.keys.auth,
         user_agent: navigator.userAgent.slice(0, 200),
       });
+      if (store.get("pushWanted") !== false) { store.set("pushWanted", true); store.set("pushEndpoint", j.endpoint); }
     } catch { /* not critical */ }
+  }
+
+  // Keep alerts on unless they were turned off by hand. iPhones sometimes drop a Home Screen app's
+  // notification sign-up (often after the app updates); the server can't tell, because Apple still accepts
+  // alerts for the old one and the phone throws them away. So every time the app opens or comes back:
+  // if this phone had alerts and lost them, sign it up again (or ask for one tap), and clear the dead sign-up.
+  let keepAt = 0, keepBusy = null;
+  function keepPhoneOn(force = false) {
+    if (keepBusy) return keepBusy;                                  // already checking
+    if (!force && Date.now() - keepAt < 5 * 60e3) return Promise.resolve();
+    keepBusy = keepPhoneCheck().finally(() => { keepBusy = null; keepAt = Date.now(); });
+    return keepBusy;
+  }
+  // Only a sign-up this phone itself remembers is ever removed (never another phone's on the same account).
+  async function dropOldSignup(current) {
+    const old = state.pushOldEp;
+    if (!old || old === current) return;
+    try { await sb.from("push_subscriptions").delete().eq("endpoint", old); state.pushOldEp = null; } catch { /* next time */ }
+  }
+  async function keepPhoneCheck() {
+    if (!PUSH_ON || !state.user || !state.sub || !pushSupported() || (isIOS && !standalone())) return;
+    if (store.get("pushWanted") === false) return;                 // turned off by hand: leave it off
+    const sub = Notification.permission === "granted" ? await currentSub() : null;
+    if (sub) { await syncPhone(sub); await dropOldSignup(sub.endpoint); if (state.pushLost) { state.pushLost = null; paintPushBanner(); } return; }
+    // No sign-up on this phone. Did it have one? (This phone remembers, or the server has one from this device.)
+    const ua = navigator.userAgent.slice(0, 200), lastEp = store.get("pushEndpoint");
+    if (lastEp) state.pushOldEp = lastEp;
+    let mine = [];
+    try {
+      const { data } = await sb.from("push_subscriptions").select("endpoint,user_agent").eq("user_id", state.user.id);
+      mine = (data || []).filter(r => r.endpoint === lastEp || r.user_agent === ua);
+    } catch { /* offline: go by what the phone remembers */ }
+    if (store.get("pushWanted") !== true && !mine.length) return;   // never had alerts here
+    let how = "needs-tap";
+    if (Notification.permission === "denied") how = "blocked";
+    else if (Notification.permission === "granted") {
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const fresh = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(CFG.VAPID_PUBLIC_KEY) });
+        const j = fresh.toJSON();
+        const { error } = await sb.from("push_subscriptions").upsert({ endpoint: j.endpoint, user_id: state.user.id, p256dh: j.keys.p256dh, auth: j.keys.auth, user_agent: ua });
+        if (error) throw error;
+        store.set("pushWanted", true); store.set("pushEndpoint", j.endpoint);
+        how = "repaired";
+      } catch { /* the phone wants a tap first */ }
+    }
+    if (how === "repaired") { await dropOldSignup(store.get("pushEndpoint")); state.pushLost = null; }   // the old one is dead: stop sending to it
+    else state.pushLost = how;
+    // Signing out turns this phone's alerts off; signing back in turns them back on (that's not the phone dropping them).
+    if (!(how === "repaired" && store.get("pushSignedOut"))) { try { await sb.rpc("log_push_repair", { how }); } catch { /* not critical */ } }
+    store.set("pushSignedOut", null);
+    paintPushBanner();
+  }
+
+  // The Games tab's banner when this phone's alerts got switched off by the phone (not by them).
+  function paintPushBanner() {
+    const box = document.getElementById("pushLost");
+    if (!box) return;
+    if (!state.pushLost) { box.innerHTML = ""; return; }
+    box.innerHTML = state.pushLost === "blocked"
+      ? `<div class="card push-lost"><b>🔕 Your phone turned off Sports Digest alerts</b><p class="small">Turn them back on in ${isIOS ? "<strong>Settings › Notifications › Sports Digest</strong>" : "your browser's site settings"} (Allow Notifications).</p></div>`
+      : `<div class="card push-lost"><b>🔕 Your phone switched off your alerts</b><p class="small">You didn't turn them off, so let's put them back.</p>
+         <button class="btn primary block" id="pushBack">🔔 Turn alerts back on</button></div>`;
+    const b = box.querySelector("#pushBack");
+    if (b) b.onclick = async () => { b.disabled = true; b.textContent = "Turning on…"; await phoneOn(); await keepPhoneOn(true); };
   }
 
   // quiet = during sign-out/delete: don't complain if anything is already gone.
@@ -3096,9 +3164,11 @@
       </div>
       </div>
       ${hasFavs ? "" : addFavsBox("Pick your favorite teams to see their games first, with tickets and alerts.")}
+      <div id="pushLost"></div>
       <div id="recap"></div>
       <div id="games"><div class="empty">Loading games…</div></div>`;
     paintRecap();
+    paintPushBanner();
     document.getElementById("refresh").onclick = () => loadDay(state.day);
     refreshPkBanner();
     document.querySelectorAll("[data-day]").forEach(b => b.onclick = () => {
@@ -4325,6 +4395,7 @@
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible" || !state.sub) return;
+    keepPhoneOn();   // the phone may have dropped its alerts while the app was in the background
     if (state.tab === "today" && isStale(state.day)) loadDay(state.day);
     if (state.tab === "news" && state.news && Date.now() - state.news.at > 10 * 60e3) loadNews();
   });

@@ -35,6 +35,7 @@
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible" || !state.sub) return;
+    keepPhoneOn();   // the phone may have dropped its alerts while the app was in the background
     if (state.tab === "today" && isStale(state.day)) loadDay(state.day);
     if (state.tab === "news" && state.news && Date.now() - state.news.at > 10 * 60e3) loadNews();
   });

@@ -52,7 +52,7 @@
       state.draft.favorite_teams = [...state.invite.favorite_teams];
     } else if (data && store.get("pendingInvite")) { store.set("pendingInvite", null); state.invite = null; }
     if (data && data.theme) applyTheme(data.theme);
-    if (data) syncPhone();          // keep this phone's notification sign-up current
+    if (data) setTimeout(() => keepPhoneOn(true), 1500);   // keep this phone's alerts on (and repair them if the phone dropped them)
     const joinCode = (location.hash.match(/^#join=([0-9a-fA-F]{6,32})$/) || [])[1] || store.get("pendingJoin");
     const chatLink = location.hash.match(/^#chat\/([0-9a-f-]{36})(?:\/([a-z0-9]{2,8}:\d+|general|pickem)(?:\/([a-z]{3,5}))?)?$/);
     const gameLink = (location.hash.match(/^#game\/([a-z]{2,6}:\d{1,14})$/) || [])[1];   // from the widget: one game's page

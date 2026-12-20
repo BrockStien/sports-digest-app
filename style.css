@@ -196,6 +196,8 @@ input.code { letter-spacing: .4em; text-align: center; font-size: 22px; font-var
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 .signin { padding-top: calc(64px + env(safe-area-inset-top)); }
+.push-lost { margin: 12px 0 0; padding: 14px; border: 1px solid #f0b429; background: color-mix(in srgb, #f0b429 12%, var(--card)); }
+.push-lost p { margin: 4px 0 10px; }
 .install { background: var(--card); border: 1px dashed var(--rule); border-radius: var(--radius); padding: 12px 14px; font-size: 14px; margin: 16px 0 0; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

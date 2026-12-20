@@ -127,9 +127,11 @@
       </div>
       </div>
       ${hasFavs ? "" : addFavsBox("Pick your favorite teams to see their games first, with tickets and alerts.")}
+      <div id="pushLost"></div>
       <div id="recap"></div>
       <div id="games"><div class="empty">Loading games…</div></div>`;
     paintRecap();
+    paintPushBanner();
     document.getElementById("refresh").onclick = () => loadDay(state.day);
     refreshPkBanner();
     document.querySelectorAll("[data-day]").forEach(b => b.onclick = () => {
