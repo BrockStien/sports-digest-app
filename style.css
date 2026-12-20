@@ -307,6 +307,7 @@ input.code { letter-spacing: .4em; text-align: center; font-size: 22px; font-var
 .sched-row .actions { margin-top: 0; }
 .sched-sum .win { color: var(--ticket); }
 .stand-group + .stand-group { border-top: 1px solid var(--rule); }
+.stand-note { margin: 0 14px 8px; padding: 5px 10px; border-radius: 8px; background: var(--fav); color: #8a5a00; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stand-name { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 10px 14px 2px; }
 .stand { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .stand th { font-size: 11px; color: var(--muted); font-weight: 600; text-align: right; padding: 4px 8px; }
@@ -883,3 +884,5 @@ body.hdr-hide #view .chat-head .brand-head { box-shadow: 0 3px 0 var(--brand-blu
 .players-card .pf-hint { margin: 8px 14px 12px; }
 :root[data-theme="dark"] .pp-follow[aria-pressed="true"] { color: var(--brand-yellow); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pp-follow[aria-pressed="true"] { color: var(--brand-yellow); } }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .stand-note { color: #ffc46b; } }
+:root[data-theme="dark"] .stand-note { color: #ffc46b; }

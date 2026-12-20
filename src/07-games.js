@@ -419,12 +419,17 @@
     sc.loading = true; paintSchedRefresh();
     await Promise.all(leagues.map(async k => {
       const groups = [];
+      // Offseason: ESPN keeps last season's final table until the new one starts. Its scoreboard already
+      // names the new season, so standings from an older season get a "Final … standings" note.
+      const cur = getJSON(`${ESPN}/${LEAGUE[k].path}/scoreboard?limit=1`).then(d => +((d.season || {}).year || ((((d.leagues || [])[0] || {}).season) || {}).year) || 0).catch(() => 0);
+      let seen = null;
       try {
         for (const q of STAND_URLS[k]) {
           const data = await getJSON(`https://site.api.espn.com/apis/v2/sports/${LEAGUE[k].path}/standings${q}`);
           const isRace = LEAGUE[k].kind === "race";
           const walk = (node, parent) => {
             const entries = (node.standings || {}).entries || [];
+            if (entries.length && !seen && +node.standings.season) seen = { year: +node.standings.season, label: String(node.standings.seasonDisplayName || node.standings.season) };
             if (entries.length) {
               let name = String(node.shortName || node.name || "");
               if (k === "mlb") name = name.replace("American League", "AL").replace("National League", "NL");
@@ -452,7 +457,8 @@
           if (LEAGUE[k].kind === "race") return (a.rank || 999) - (b.rank || 999);
           return ((b.st.winpercent || {}).v ?? pctOf(b.rec)) - ((a.st.winpercent || {}).v ?? pctOf(a.rec));
         });
-        sc.standings[k] = { at: Date.now(), groups };
+        const now = await cur;
+        sc.standings[k] = { at: Date.now(), groups, final: seen && now > seen.year ? seen.label : "" };
       } catch { sc.standings[k] = { at: Date.now(), groups: [], failed: true }; }
     }));
     sc.loading = false;
@@ -604,7 +610,8 @@
       }
       if (!groups.length) return `<section class="card sched-card">${head}<div class="row muted">None of your teams are in these standings. Tap <strong>Whole league</strong> to see them all.</div></section>`;
       const cols = STAND_COLS[k];
-      return `<section class="card sched-card">${head}${groups.map(g => {
+      const note = data.final ? `<div class="stand-note">Final ${esc(data.final)} standings</div>` : "";
+      return `<section class="card sched-card">${head}${note}${groups.map(g => {
         let rows = g.rows;
         if (race && !showAll(k)) rows = rows.filter((r, i) => i < 10 || isMine(k, r));   // top 10 plus your drivers
         return `<div class="stand-group">${groups.length > 1 || !race ? `<div class="stand-name">${esc(g.name)}</div>` : ""}
