@@ -9,6 +9,7 @@ const PATHS: Record<string, string> = {
   mlb: "baseball/mlb",
   cfb: "football/college-football",
   cbb: "basketball/mens-college-basketball",
+  chk: "hockey/mens-college-hockey",
   // Individual sports: the list is people (golfers, drivers, fighters), not teams.
   pga: "golf/pga",
   f1: "racing/f1",
@@ -19,6 +20,7 @@ const PATHS: Record<string, string> = {
 const CONF_GROUPS: Record<string, [string, string][]> = {
   cfb: [["80", "FBS"], ["81", "FCS"]],
   cbb: [["50", ""]],
+  chk: [["", ""]],   // college hockey: the standings list every conference without a group
 };
 // Pro leagues: divisions (e.g. "AFC North", "AL Central", "West · Pacific")
 const DIVISIONS = new Set(["nfl", "nba", "nhl", "mlb"]);
@@ -39,7 +41,7 @@ async function conferences(league: string): Promise<Map<string, { conf: string; 
   const out = new Map<string, { conf: string; team: any }>();
   for (const [group, prefix] of CONF_GROUPS[league] ?? []) {
     try {
-      const data = await espn(`https://site.api.espn.com/apis/v2/sports/${PATHS[league]}/standings?group=${group}`);
+      const data = await espn(`https://site.api.espn.com/apis/v2/sports/${PATHS[league]}/standings${group ? `?group=${group}` : ""}`);
       for (const conf of data?.children ?? []) {
         const name = String(conf.shortName || conf.abbreviation || conf.name || "Other");
         const label = prefix && prefix !== "FBS" ? `${prefix} · ${name}` : name;
@@ -236,7 +238,8 @@ async function teamPage(league: string, id: string) {
 
 // ---- Next season: ?league=mlb&opening=1 -> the next regular season's first day (from ESPN's season calendar).
 const CORE: Record<string, string> = { nfl: "football/leagues/nfl", nba: "basketball/leagues/nba", wnba: "basketball/leagues/wnba", nhl: "hockey/leagues/nhl",
-  mlb: "baseball/leagues/mlb", cfb: "football/leagues/college-football", cbb: "basketball/leagues/mens-college-basketball" };
+  mlb: "baseball/leagues/mlb", cfb: "football/leagues/college-football", cbb: "basketball/leagues/mens-college-basketball",
+  chk: "hockey/leagues/mens-college-hockey" };
 async function nextSeason(league: string) {
   const now = Date.now(), y = new Date().getUTCFullYear();
   for (const year of [y, y + 1, y + 2]) {

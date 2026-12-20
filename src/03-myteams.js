@@ -446,7 +446,7 @@
     if (confSel) {
       confSel.classList.toggle("hidden", !confs.length);
       if (state.pickConf && !confs.includes(state.pickConf)) state.pickConf = "";
-      const word = ["cfb", "cbb"].includes(cur) ? "conferences" : "divisions";
+      const word = ["cfb", "cbb", "chk"].includes(cur) ? "conferences" : "divisions";
       confSel.innerHTML = `<option value="">All ${word}</option>` +
         confs.map(c => `<option value="${esc(c)}" ${c === state.pickConf ? "selected" : ""}>${esc(c)}</option>`).join("");
     }
@@ -494,7 +494,7 @@
       box.querySelectorAll("[data-espn]").forEach(b => b.onclick = () => addFavorite(extra[+b.dataset.espn].name, extra[+b.dataset.espn].league));
     });
   }
-  const SPORT_IC = { golf: "⛳", fight: "🥊", race: "🏁", nfl: "🏈", cfb: "🏈", nba: "🏀", wnba: "🏀", cbb: "🏀", nhl: "🏒", mlb: "⚾" };
+  const SPORT_IC = { golf: "⛳", fight: "🥊", race: "🏁", nfl: "🏈", cfb: "🏈", nba: "🏀", wnba: "🏀", cbb: "🏀", chk: "🏒", nhl: "🏒", mlb: "⚾" };
   // ESPN player search (golfers, fighters). Results are cached for this visit.
   const ESPN_PEOPLE = { pga: "pga", ufc: "ufc" };
   const peopleCache = new Map();

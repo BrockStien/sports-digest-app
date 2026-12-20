@@ -339,12 +339,13 @@
     mlb: [["W-L", "rec"], ["PCT", "winpercent"], ["GB", "gamesbehind"], ["STRK", "streak"]],
     cfb: [["Conf", "vsconf"], ["Overall", "rec"], ["STRK", "streak"]],
     cbb: [["Conf", "vsconf"], ["Overall", "rec"], ["STRK", "streak"]],
+    chk: [["Overall", "rec"], ["PCT", "winpercent"]],   // ESPN gives college hockey overall records only
     f1: [["PTS", "points"]],
     nascar: [["PTS", "points"]],
   };
   const STAND_URLS = {
     nfl: ["?level=3"], nba: ["?level=3"], nhl: ["?level=3"], mlb: ["?level=3"],
-    cfb: ["?group=80", "?group=81"], cbb: ["?group=50"], f1: [""], nascar: [""],
+    cfb: ["?group=80", "?group=81"], cbb: ["?group=50"], chk: [""], f1: [""], nascar: [""],
   };
   const pctOf = rec => { const m = String(rec || "").match(/^(\d+)-(\d+)/); return m ? (+m[1] / Math.max(1, +m[1] + +m[2])) : 0; };
 

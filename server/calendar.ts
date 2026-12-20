@@ -18,6 +18,7 @@ const TEAM_LEAGUES: Record<string, { path: string; emoji: string; hours: number 
   mlb: { path: "baseball/mlb", emoji: "⚾", hours: 3 },
   cfb: { path: "football/college-football", emoji: "🏈", hours: 3.5 },
   cbb: { path: "basketball/mens-college-basketball", emoji: "🏀", hours: 2 },
+  chk: { path: "hockey/mens-college-hockey", emoji: "🏒", hours: 2.5 },
 };
 const EVENT_LEAGUES: Record<string, { path: string; emoji: string; name: string }> = {
   pga: { path: "golf/pga", emoji: "⛳", name: "PGA Tour" },

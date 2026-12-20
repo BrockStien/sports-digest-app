@@ -27,6 +27,7 @@ export const LEAGUES: Record<string, { path: string; params?: Record<string, str
   mlb: { path: "baseball/mlb", name: "MLB", emoji: "⚾" },
   cfb: { path: "football/college-football", params: { groups: "80", limit: "300" }, name: "College Football", emoji: "🏈" },
   cbb: { path: "basketball/mens-college-basketball", params: { groups: "50", limit: "400" }, name: "College Basketball", emoji: "🏀" },
+  chk: { path: "hockey/mens-college-hockey", params: { limit: "300" }, name: "College Hockey", emoji: "🏒" },
 };
 
 export type Team = { id: string; abbr: string; name: string; full: string; score: number; rank?: number | null; hits?: number | null };
@@ -254,7 +255,7 @@ export function isCloseFinish(g: Game): boolean {
     case "nfl": case "cfb": return g.period >= 4 && secs <= 300 && margin <= 8;
     case "nba": return g.period >= 4 && secs <= 120 && margin <= 5;
     case "cbb": return g.period >= 2 && secs <= 120 && margin <= 5;
-    case "nhl": return g.period >= 3 && secs <= 300 && margin <= 1;
+    case "nhl": case "chk": return g.period >= 3 && secs <= 300 && margin <= 1;
     case "mlb": return g.period >= 9 && margin <= 1;
   }
   return false;
@@ -276,8 +277,8 @@ export function isBigPlay(league: string, p: Play): boolean {
 }
 
 // Regulation length (periods/innings) and the deficit that counts as a comeback, by sport.
-const REGULATION: Record<string, number> = { nfl: 4, cfb: 4, nba: 4, cbb: 2, nhl: 3, mlb: 9 };
-const COMEBACK: Record<string, number> = { nfl: 10, cfb: 10, nba: 12, cbb: 10, nhl: 2, mlb: 3 };
+const REGULATION: Record<string, number> = { nfl: 4, cfb: 4, nba: 4, cbb: 2, nhl: 3, chk: 3, mlb: 9 };
+const COMEBACK: Record<string, number> = { nfl: 10, cfb: 10, nba: 12, cbb: 10, nhl: 2, chk: 2, mlb: 3 };
 const MAX_DUNKS = 4;   // basketball big-play alerts per game
 
 // Compare a game with what we saw last time. Returns alerts (for everyone who follows it) and new state.
@@ -375,7 +376,7 @@ export function gameEvents(g: Game, prev: GameState | undefined): { alerts: Aler
         title: `${lg.emoji} Final: ${score(g)}`,
         body: w ? `${w.name} beat the ${l.name} ${Math.max(g.home.score, g.away.score)}–${Math.min(g.home.score, g.away.score)}.${/OT|SO|\//.test(g.detail) ? ` (${g.detail})` : ""}`
                   + (g.league === "mlb" && w === g.home && g.period >= 9 && (prev?.hs ?? 0) <= (prev?.as ?? 0) ? " Walk-off win! 🎉" : "")
-                : `${g.detail || "Final"}.`,
+                : g.home.score === g.away.score && g.home.score >= 0 ? `It ended in a ${g.home.score}–${g.away.score} tie${/OT/.test(g.detail) ? " after overtime" : ""}.` : `${g.detail || "Final"}.`,
       });
     }
   }
@@ -476,7 +477,8 @@ export function titleWon(g: Game): string | null {
     const m = /^(.+?) Championship(?: Game)?$/i.exec(n);   // "SEC Championship", "Big Ten Championship"
     return m && !/bowl/i.test(m[1]) ? `${m[1]} champions` : null;
   }
-  if (g.league === "cbb") {
+  if (g.league === "chk" && /Frozen Four/i.test(n) && /Final|Championship/i.test(n)) return "national champions";
+  if (g.league === "cbb" || g.league === "chk") {
     const m = /^(.+?) (?:Championship|Tournament) - Final$/i.exec(n);   // "Mountain West Championship - Final"
     return m ? `${m[1]} tournament champions` : null;
   }
@@ -1540,7 +1542,7 @@ async function dailyEmailRun(d: Deps): Promise<string | null> {
 
 // ---- Season dates (table league_seasons; the Pick'em leaderboards count each pick in its league's season)
 export const SEASON_PATHS: Record<string, string> = { nfl: "football/nfl", cfb: "football/college-football", nba: "basketball/nba",
-  cbb: "basketball/mens-college-basketball", nhl: "hockey/nhl", mlb: "baseball/mlb", wnba: "basketball/wnba" };
+  cbb: "basketball/mens-college-basketball", nhl: "hockey/nhl", mlb: "baseball/mlb", wnba: "basketball/wnba", chk: "hockey/mens-college-hockey" };
 // The season a scoreboard belongs to: ESPN's year and its start and end (preseason through the finals).
 export function parseSeason(league: string, j: any): { league: string; year: number; starts_at: string; ends_at: string } | null {
   const s = j?.leagues?.[0]?.season, y = Number(s?.year);

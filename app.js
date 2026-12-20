@@ -21,6 +21,7 @@
       params: { groups: "80", limit: "300" }, extraGroups: ["81"], teamParams: { limit: "1000" }, busy: 12 },
     { key: "cbb", name: "Men's College Basketball", path: "basketball/mens-college-basketball",
       params: { groups: "50", limit: "400" }, teamParams: { limit: "1000" }, busy: 12 },
+    { key: "chk", name: "Men's College Hockey", path: "hockey/mens-college-hockey", teamParams: { limit: "200" }, busy: 12 },
     { key: "ufc", name: "UFC", path: "mma/ufc", kind: "fight" },
     { key: "pga", name: "PGA Tour Golf", path: "golf/pga", kind: "golf" },
     { key: "f1", name: "Formula 1", path: "racing/f1", kind: "race" },
@@ -31,7 +32,7 @@
   const isPeople = k => !!(LEAGUE[k] && LEAGUE[k].kind);
   const isEvent = g => g.kind !== "game";
   const LEAGUE = Object.fromEntries(LEAGUES.map(l => [l.key, l]));
-  const GAME_HOURS = { nfl: 3.5, cfb: 3.5, nba: 2.5, nhl: 2.5, mlb: 3, cbb: 2, ufc: 5, pga: 5, f1: 2, nascar: 4 };
+  const GAME_HOURS = { nfl: 3.5, cfb: 3.5, nba: 2.5, nhl: 2.5, mlb: 3, cbb: 2, chk: 2.5, ufc: 5, pga: 5, f1: 2, nascar: 4 };
   const TIMEZONES = [
     ["America/New_York", "Eastern"], ["America/Chicago", "Central"], ["America/Denver", "Mountain"],
     ["America/Phoenix", "Arizona"], ["America/Los_Angeles", "Pacific"], ["America/Anchorage", "Alaska"],
@@ -1050,7 +1051,7 @@
     if (confSel) {
       confSel.classList.toggle("hidden", !confs.length);
       if (state.pickConf && !confs.includes(state.pickConf)) state.pickConf = "";
-      const word = ["cfb", "cbb"].includes(cur) ? "conferences" : "divisions";
+      const word = ["cfb", "cbb", "chk"].includes(cur) ? "conferences" : "divisions";
       confSel.innerHTML = `<option value="">All ${word}</option>` +
         confs.map(c => `<option value="${esc(c)}" ${c === state.pickConf ? "selected" : ""}>${esc(c)}</option>`).join("");
     }
@@ -1098,7 +1099,7 @@
       box.querySelectorAll("[data-espn]").forEach(b => b.onclick = () => addFavorite(extra[+b.dataset.espn].name, extra[+b.dataset.espn].league));
     });
   }
-  const SPORT_IC = { golf: "⛳", fight: "🥊", race: "🏁", nfl: "🏈", cfb: "🏈", nba: "🏀", wnba: "🏀", cbb: "🏀", nhl: "🏒", mlb: "⚾" };
+  const SPORT_IC = { golf: "⛳", fight: "🥊", race: "🏁", nfl: "🏈", cfb: "🏈", nba: "🏀", wnba: "🏀", cbb: "🏀", chk: "🏒", nhl: "🏒", mlb: "⚾" };
   // ESPN player search (golfers, fighters). Results are cached for this visit.
   const ESPN_PEOPLE = { pga: "pga", ufc: "ufc" };
   const peopleCache = new Map();
@@ -1969,14 +1970,14 @@
     }, 30e3);
   }
   function periodLabels(league, n) {
-    const reg = { nfl: 4, cfb: 4, nba: 4, wnba: 4, cbb: 2, nhl: 3, mlb: 9 }[league] || n;
-    return Array.from({ length: n }, (_, i) => i < reg ? String(i + 1) : league === "mlb" ? String(i + 1) : league === "nhl" && i === reg + 1 ? "SO" : (i - reg ? `${i - reg + 1}OT` : "OT"));
+    const reg = { nfl: 4, cfb: 4, nba: 4, wnba: 4, cbb: 2, nhl: 3, chk: 3, mlb: 9 }[league] || n;
+    return Array.from({ length: n }, (_, i) => i < reg ? String(i + 1) : league === "mlb" ? String(i + 1) : (league === "nhl" || league === "chk") && i === reg + 1 ? "SO" : (i - reg ? `${i - reg + 1}OT` : "OT"));
   }
   // ---- Play-by-play, one list for every sport (newest first). Football: ESPN groups plays by drive.
   // Baseball: only the result of each at-bat (ESPN also lists every pitch). Basketball: no substitutions or timeouts.
   function gamePlays(d, league) {
-    const reg = { nfl: 4, cfb: 4, nba: 4, wnba: 4, cbb: 2, nhl: 3 }[league] || 4;
-    const per = n => league === "cbb" ? (n <= 2 ? `H${n}` : n === 3 ? "OT" : `${n - 2}OT`) : n <= reg ? (league === "nhl" ? `P${n}` : `Q${n}`) : (n - reg === 1 ? "OT" : `${n - reg}OT`);
+    const reg = { nfl: 4, cfb: 4, nba: 4, wnba: 4, cbb: 2, nhl: 3, chk: 3 }[league] || 4;
+    const per = n => league === "cbb" ? (n <= 2 ? `H${n}` : n === 3 ? "OT" : `${n - 2}OT`) : n <= reg ? (league === "nhl" || league === "chk" ? `P${n}` : `Q${n}`) : (n - reg === 1 ? "OT" : `${n - reg}OT`);
     let raw = [];
     if (league === "nfl" || league === "cfb") {
       const dr = d.drives || {};
@@ -2065,7 +2066,7 @@
     }
     // Scoring plays (football/college: scoringPlays; hockey/baseball: plays marked scoring)
     let scoring = d.scoringPlays || [];
-    if (!scoring.length && (v.league === "nhl" || v.league === "mlb")) scoring = (d.plays || []).filter(p => p.scoringPlay);
+    if (!scoring.length && (v.league === "nhl" || v.league === "chk" || v.league === "mlb")) scoring = (d.plays || []).filter(p => p.scoringPlay);
     if (scoring.length) {
       const pl = n => periodLabels(v.league, Math.max(n, 1))[n - 1] || n;
       parts.push(sec("g-scoring", "Scoring", scoring.length, scoring.map(p => {
@@ -3307,12 +3308,13 @@
     mlb: [["W-L", "rec"], ["PCT", "winpercent"], ["GB", "gamesbehind"], ["STRK", "streak"]],
     cfb: [["Conf", "vsconf"], ["Overall", "rec"], ["STRK", "streak"]],
     cbb: [["Conf", "vsconf"], ["Overall", "rec"], ["STRK", "streak"]],
+    chk: [["Overall", "rec"], ["PCT", "winpercent"]],   // ESPN gives college hockey overall records only
     f1: [["PTS", "points"]],
     nascar: [["PTS", "points"]],
   };
   const STAND_URLS = {
     nfl: ["?level=3"], nba: ["?level=3"], nhl: ["?level=3"], mlb: ["?level=3"],
-    cfb: ["?group=80", "?group=81"], cbb: ["?group=50"], f1: [""], nascar: [""],
+    cfb: ["?group=80", "?group=81"], cbb: ["?group=50"], chk: [""], f1: [""], nascar: [""],
   };
   const pctOf = rec => { const m = String(rec || "").match(/^(\d+)-(\d+)/); return m ? (+m[1] / Math.max(1, +m[1] + +m[2])) : 0; };
 

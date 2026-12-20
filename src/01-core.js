@@ -16,6 +16,7 @@
       params: { groups: "80", limit: "300" }, extraGroups: ["81"], teamParams: { limit: "1000" }, busy: 12 },
     { key: "cbb", name: "Men's College Basketball", path: "basketball/mens-college-basketball",
       params: { groups: "50", limit: "400" }, teamParams: { limit: "1000" }, busy: 12 },
+    { key: "chk", name: "Men's College Hockey", path: "hockey/mens-college-hockey", teamParams: { limit: "200" }, busy: 12 },
     { key: "ufc", name: "UFC", path: "mma/ufc", kind: "fight" },
     { key: "pga", name: "PGA Tour Golf", path: "golf/pga", kind: "golf" },
     { key: "f1", name: "Formula 1", path: "racing/f1", kind: "race" },
@@ -26,7 +27,7 @@
   const isPeople = k => !!(LEAGUE[k] && LEAGUE[k].kind);
   const isEvent = g => g.kind !== "game";
   const LEAGUE = Object.fromEntries(LEAGUES.map(l => [l.key, l]));
-  const GAME_HOURS = { nfl: 3.5, cfb: 3.5, nba: 2.5, nhl: 2.5, mlb: 3, cbb: 2, ufc: 5, pga: 5, f1: 2, nascar: 4 };
+  const GAME_HOURS = { nfl: 3.5, cfb: 3.5, nba: 2.5, nhl: 2.5, mlb: 3, cbb: 2, chk: 2.5, ufc: 5, pga: 5, f1: 2, nascar: 4 };
   const TIMEZONES = [
     ["America/New_York", "Eastern"], ["America/Chicago", "Central"], ["America/Denver", "Mountain"],
     ["America/Phoenix", "Arizona"], ["America/Los_Angeles", "Pacific"], ["America/Anchorage", "Alaska"],

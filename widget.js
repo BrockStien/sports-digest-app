@@ -2,7 +2,7 @@
 // Shows your teams' games: live scores, today's start times, recent finals and what's next.
 // During a game: a live scoreboard (situation, last play, chance to win). Works on the home screen and lock screen.
 // It updates itself: every few hours it checks the app for a newer version of this script.
-const WIDGET_VERSION = 5;
+const WIDGET_VERSION = 6;
 
 // ========================= YOUR SETTINGS =========================
 // Your Sports Digest account. Paste the same two values as the app's config.js.
@@ -12,7 +12,7 @@ const SUPABASE_URL = "https://aunsqenueltgbhbsuxxn.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF1bnNxZW51ZWx0Z2JoYnN1eHhuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5MjMxNzYsImV4cCI6MjEwOTQ5OTE3Nn0.my0Lu1NNX6tNmq9YiWHnyHfmyJk4RecJFOPOU-z38mE";
 
 // Teams to show when you're NOT signed in: "league:team".
-// League is nfl, nba, nhl, mlb, cfb (college football), cbb (men's college basketball) or wnba.
+// League is nfl, nba, nhl, mlb, cfb (college football), cbb (men's college basketball), chk (men's college hockey) or wnba.
 // Team is the ESPN abbreviation (pro) or ESPN team number (college), e.g.
 // espn.com/college-football/team/_/id/135/minnesota-golden-gophers  ->  135
 const MY_TEAMS = [
@@ -36,9 +36,9 @@ const APP_URL = "https://brockstien.github.io/sports-digest-app/";
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports";
 const PATHS = {
   nfl: "football/nfl", nba: "basketball/nba", nhl: "hockey/nhl", mlb: "baseball/mlb", wnba: "basketball/wnba",
-  cfb: "football/college-football", cbb: "basketball/mens-college-basketball",
+  cfb: "football/college-football", cbb: "basketball/mens-college-basketball", chk: "hockey/mens-college-hockey",
 };
-const LEAGUE_NAMES = { nfl: "NFL", nba: "NBA", nhl: "NHL", mlb: "MLB", wnba: "WNBA", cfb: "CFB", cbb: "CBB" };
+const LEAGUE_NAMES = { nfl: "NFL", nba: "NBA", nhl: "NHL", mlb: "MLB", wnba: "WNBA", cfb: "CFB", cbb: "CBB", chk: "NCAA Hockey" };
 
 // Brand colors (navy, blue and yellow from the app logo).
 const RED = new Color("#ff6b6b");
@@ -599,7 +599,7 @@ const scoreText = g => `${label(g.away)} ${g.away.score}–${g.home.score} ${lab
 function shortDetail(g) {
   const d = g.detail || "Live";
   const m = d.match(/^([\d:.]+) - (\d)(?:st|nd|rd|th)(?:\s+(?:Half|Quarter|Period))?$/i);
-  if (m) return `${g.league === "nhl" ? "P" : g.league === "cbb" ? "H" : "Q"}${m[2]} ${m[1]}`;
+  if (m) return `${g.league === "nhl" || g.league === "chk" ? "P" : g.league === "cbb" ? "H" : "Q"}${m[2]} ${m[1]}`;
   const ot = d.match(/^([\d:.]+) - (\d*OT)$/i);
   return ot ? `${ot[2]} ${ot[1]}` : d;
 }
