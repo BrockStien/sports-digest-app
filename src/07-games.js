@@ -599,7 +599,8 @@
     if (!leagues.length) { box.innerHTML = `<div class="empty">Standings aren't available for your leagues.</div>`; return; }
     box.innerHTML = leagues.map(k => {
       const data = sc.standings[k];
-      const head = `<div class="card-head"><span>${esc(LEAGUE[k].name)}</span>${data && data.groups.length && s.favorite_teams.length ? `<button class="btn link small" data-sall="${k}">${showAll(k) ? "Just my teams" : "Whole league"}</button>` : ""}</div>`;
+      const fin = data && data.final ? `<span class="stand-final"> · Final ${esc(data.final)}<span class="sf-long"> standings</span></span>` : "";
+      const head = `<div class="card-head"><span class="ch-name">${esc(LEAGUE[k].name)}${fin}</span>${data && data.groups.length && s.favorite_teams.length ? `<button class="btn link small" data-sall="${k}">${showAll(k) ? "Just my teams" : "Whole league"}</button>` : ""}</div>`;
       if (!data) return `<section class="card sched-card">${head}<div class="row muted">Loading…</div></section>`;
       if (data.failed || !data.groups.length) return `<section class="card sched-card">${head}<div class="row muted">No standings right now (it may be the off-season).</div></section>`;
       const race = LEAGUE[k].kind === "race";
@@ -610,8 +611,7 @@
       }
       if (!groups.length) return `<section class="card sched-card">${head}<div class="row muted">None of your teams are in these standings. Tap <strong>Whole league</strong> to see them all.</div></section>`;
       const cols = STAND_COLS[k];
-      const note = data.final ? `<div class="stand-note">Final ${esc(data.final)} standings</div>` : "";
-      return `<section class="card sched-card">${head}${note}${groups.map(g => {
+      return `<section class="card sched-card">${head}${groups.map(g => {
         let rows = g.rows;
         if (race && !showAll(k)) rows = rows.filter((r, i) => i < 10 || isMine(k, r));   // top 10 plus your drivers
         return `<div class="stand-group">${groups.length > 1 || !race ? `<div class="stand-name">${esc(g.name)}</div>` : ""}
