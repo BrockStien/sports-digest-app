@@ -81,7 +81,7 @@
     news: null,        // {at, items, failed}
     loadingNews: false,
     newsMine: null,    // null = use the person's "only news about my teams" setting
-    sched: { view: "schedule", teams: {}, standings: {}, showAll: {}, full: {}, loading: false },
+    sched: { view: "schedule", teams: {}, standings: {}, showAll: {}, full: {}, loading: false },   // reset with resetSched(), never set to null
     chat: { ok: null, groups: null, groupId: null, thread: null, threadTitle: "", members: [], channel: null, poll: null, showSettings: false },
     isAdmin: false,    // in the app_admins table (the database re-checks this on every admin request)
     wantAdmin: false,  // opened from a watchdog notification: show the Admin page once we know

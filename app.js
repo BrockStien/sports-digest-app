@@ -86,7 +86,7 @@
     news: null,        // {at, items, failed}
     loadingNews: false,
     newsMine: null,    // null = use the person's "only news about my teams" setting
-    sched: { view: "schedule", teams: {}, standings: {}, showAll: {}, full: {}, loading: false },
+    sched: { view: "schedule", teams: {}, standings: {}, showAll: {}, full: {}, loading: false },   // reset with resetSched(), never set to null
     chat: { ok: null, groups: null, groupId: null, thread: null, threadTitle: "", members: [], channel: null, poll: null, showSettings: false },
     isAdmin: false,    // in the app_admins table (the database re-checks this on every admin request)
     wantAdmin: false,  // opened from a watchdog notification: show the Admin page once we know
@@ -984,6 +984,12 @@
       toastUndo(turnOn ? `★ ${name} added · turned on ${LEAGUE[turnOn].name}` : `★ ${name} added`, undo);
     });
   }
+  // Schedule tab: forget loaded schedules and standings so they reload for the new leagues and teams
+  // (keeps which view you were on). Setting state.sched to null broke the Schedule tab.
+  function resetSched() {
+    const old = state.sched || {};
+    state.sched = { view: old.view || "schedule", inited: old.inited, teams: {}, standings: {}, showAll: old.showAll || {}, full: {}, loading: false };
+  }
   // Favorites and leagues save on their own (no Save button needed) once the account exists.
   async function saveFavs() {
     if (!state.sub) return true;   // first-time setup: the Save button creates the account
@@ -992,7 +998,7 @@
     const { error } = await sb.from("subscribers").update({ favorite_teams: d.favorite_teams, leagues: d.leagues }).eq("id", state.user.id);
     if (error) { toast("Couldn't save: " + error.message); return false; }
     state.sub.favorite_teams = [...d.favorite_teams]; state.sub.leagues = [...d.leagues];
-    state.days = {}; state.sched = null;   // Games and Schedule pick up the change
+    state.days = {}; resetSched();   // Games and Schedule pick up the change
     return true;
   }
   function toastUndo(msg, undo) {
@@ -2448,7 +2454,7 @@
     if (on && LEAGUE[p.league] && !cur.includes(p.league)) {
       const lg = LEAGUES.map(l => l.key).filter(x => x === p.league || cur.includes(x));
       const { error } = await sb.from("subscribers").update({ leagues: lg }).eq("id", state.user.id);
-      if (!error) { state.sub.leagues = [...lg]; if (state.draft) state.draft.leagues = [...lg]; state.days = {}; state.sched = null; turned = LEAGUE[p.league].name; }
+      if (!error) { state.sub.leagues = [...lg]; if (state.draft) state.draft.leagues = [...lg]; state.days = {}; resetSched(); turned = LEAGUE[p.league].name; }
     }
     toast(on ? `⭐ Following ${p.name}${turned ? ` · turned on ${turned}` : ""}. You'll get an alert after a big game.` : `Stopped following ${p.name}`);
     document.querySelectorAll(`[data-follow="${CSS.escape(p.league + ":" + p.id)}"]`).forEach(b => paintFollowBtn(b, on));

@@ -55,7 +55,7 @@
     if (on && LEAGUE[p.league] && !cur.includes(p.league)) {
       const lg = LEAGUES.map(l => l.key).filter(x => x === p.league || cur.includes(x));
       const { error } = await sb.from("subscribers").update({ leagues: lg }).eq("id", state.user.id);
-      if (!error) { state.sub.leagues = [...lg]; if (state.draft) state.draft.leagues = [...lg]; state.days = {}; state.sched = null; turned = LEAGUE[p.league].name; }
+      if (!error) { state.sub.leagues = [...lg]; if (state.draft) state.draft.leagues = [...lg]; state.days = {}; resetSched(); turned = LEAGUE[p.league].name; }
     }
     toast(on ? `⭐ Following ${p.name}${turned ? ` · turned on ${turned}` : ""}. You'll get an alert after a big game.` : `Stopped following ${p.name}`);
     document.querySelectorAll(`[data-follow="${CSS.escape(p.league + ":" + p.id)}"]`).forEach(b => paintFollowBtn(b, on));

@@ -339,6 +339,12 @@
       toastUndo(turnOn ? `★ ${name} added · turned on ${LEAGUE[turnOn].name}` : `★ ${name} added`, undo);
     });
   }
+  // Schedule tab: forget loaded schedules and standings so they reload for the new leagues and teams
+  // (keeps which view you were on). Setting state.sched to null broke the Schedule tab.
+  function resetSched() {
+    const old = state.sched || {};
+    state.sched = { view: old.view || "schedule", inited: old.inited, teams: {}, standings: {}, showAll: old.showAll || {}, full: {}, loading: false };
+  }
   // Favorites and leagues save on their own (no Save button needed) once the account exists.
   async function saveFavs() {
     if (!state.sub) return true;   // first-time setup: the Save button creates the account
@@ -347,7 +353,7 @@
     const { error } = await sb.from("subscribers").update({ favorite_teams: d.favorite_teams, leagues: d.leagues }).eq("id", state.user.id);
     if (error) { toast("Couldn't save: " + error.message); return false; }
     state.sub.favorite_teams = [...d.favorite_teams]; state.sub.leagues = [...d.leagues];
-    state.days = {}; state.sched = null;   // Games and Schedule pick up the change
+    state.days = {}; resetSched();   // Games and Schedule pick up the change
     return true;
   }
   function toastUndo(msg, undo) {
