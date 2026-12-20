@@ -87,6 +87,17 @@
     wantAdmin: false,  // opened from a watchdog notification: show the Admin page once we know
     admin: { view: "status", data: null, at: 0, loading: false, err: "", filter: "all", q: "" },
   };
+  // Tab data that pages read directly can never be null or missing: setting it to null (or anything that
+  // isn't an object) gives a fresh, empty copy instead. (Dec 20: state.sched = null broke the Schedule tab.)
+  const FRESH = {
+    sched: () => ({ view: "schedule", teams: {}, standings: {}, showAll: {}, full: {}, loading: false }),
+    chat: () => ({ ok: null, groups: null, groupId: null, thread: null, threadTitle: "", members: [], channel: null, poll: null, showSettings: false }),
+    admin: () => ({ view: "status", data: null, at: 0, loading: false, err: "", filter: "all", q: "" }),
+  };
+  for (const [k, make] of Object.entries(FRESH)) {
+    let v = state[k];
+    Object.defineProperty(state, k, { enumerable: true, get: () => v, set: x => { v = x && typeof x === "object" ? x : make(); } });
+  }
 
   // ---------------------------------------------------------------- theme
   // "system" follows the phone's light/dark setting; "light"/"dark" override it.

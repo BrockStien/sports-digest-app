@@ -92,6 +92,17 @@
     wantAdmin: false,  // opened from a watchdog notification: show the Admin page once we know
     admin: { view: "status", data: null, at: 0, loading: false, err: "", filter: "all", q: "" },
   };
+  // Tab data that pages read directly can never be null or missing: setting it to null (or anything that
+  // isn't an object) gives a fresh, empty copy instead. (Dec 20: state.sched = null broke the Schedule tab.)
+  const FRESH = {
+    sched: () => ({ view: "schedule", teams: {}, standings: {}, showAll: {}, full: {}, loading: false }),
+    chat: () => ({ ok: null, groups: null, groupId: null, thread: null, threadTitle: "", members: [], channel: null, poll: null, showSettings: false }),
+    admin: () => ({ view: "status", data: null, at: 0, loading: false, err: "", filter: "all", q: "" }),
+  };
+  for (const [k, make] of Object.entries(FRESH)) {
+    let v = state[k];
+    Object.defineProperty(state, k, { enumerable: true, get: () => v, set: x => { v = x && typeof x === "object" ? x : make(); } });
+  }
 
   // ---------------------------------------------------------------- theme
   // "system" follows the phone's light/dark setting; "light"/"dark" override it.
@@ -632,15 +643,35 @@
       window.scrollTo(0, 0);
     });
     if (state.tab !== "chat") stopLive();
-    if (first || state.tab === "teams") renderTeams();
-    else if (state.tab === "news") renderNews();
-    else if (state.tab === "sched") renderSched();
-    else if (state.tab === "chat") renderChat();
-    else if (state.tab === "admin") renderAdmin();
-    else if (state.tab === "team") renderTeamPage();
-    else if (state.tab === "game") renderGamePage();
-    else if (state.tab === "player") renderPlayerPage();
-    else renderToday();
+    const draw = () => {
+      if (first || state.tab === "teams") renderTeams();
+      else if (state.tab === "news") renderNews();
+      else if (state.tab === "sched") renderSched();
+      else if (state.tab === "chat") renderChat();
+      else if (state.tab === "admin") renderAdmin();
+      else if (state.tab === "team") renderTeamPage();
+      else if (state.tab === "game") renderGamePage();
+      else if (state.tab === "player") renderPlayerPage();
+      else renderToday();
+    };
+    // A tab that fails to draw never leaves a blank screen: forget that tab's loaded data and try again;
+    // if it still fails, offer a Reload button.
+    try { draw(); } catch (err) {
+      console.error("Tab failed to draw, retrying:", err);
+      try {
+        state.days = {}; state.news = null;
+        if (state.tab === "sched" || state.tab === "today") state.sched = null;   // fresh copy (see FRESH)
+        if (state.tab === "admin") state.admin = null;
+        draw();
+      } catch (err2) {
+        console.error("Tab failed again:", err2);
+        const v = document.getElementById("view");
+        if (v) {
+          v.innerHTML = `<div class="empty">This page hit a snag.<p><button type="button" class="btn primary" id="snagReload">Reload</button></p></div>`;
+          document.getElementById("snagReload").onclick = () => location.reload();
+        }
+      }
+    }
     paintChatBadge();
   }
 
