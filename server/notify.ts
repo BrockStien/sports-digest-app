@@ -1277,7 +1277,8 @@ type Deps = {
 };
 
 export async function run(d: Deps) {
-  const log = { users: 0, phones: 0, games: 0, sent: 0, removed: 0, digests: 0, chat: 0, quiet: 0, seasons: 0, email: "" as string, errors: [] as string[], backup: [] as string[] };
+  const log = { users: 0, phones: 0, games: 0, sent: 0, removed: 0, flagged: 0, digests: 0, chat: 0, quiet: 0, seasons: 0, email: "" as string, errors: [] as string[], backup: [] as string[] };
+  const sentEps: string[] = [];   // every alert handed to a phone's push service, for delivery receipts
 
   // People with notifications on, and their phones.
   const { data: subRows, error: e1 } = await d.db.from("subscribers")
@@ -1313,7 +1314,7 @@ export async function run(d: Deps) {
   if (new Date(d.now).getUTCMinutes() % 5 === 4) { try { await remindRun(d, phones, chatOutbox, log); } catch (err) { log.errors.push("pickem reminders: " + err); } }
   const sendTo = async (userId: string, payload: any, opts: { TTL: number; urgency: string; topic?: string }, dead: string[]) => {
     for (const ph of phones.get(userId) ?? []) {
-      try { await d.send(ph, JSON.stringify(payload), opts); log.sent++; }
+      try { await d.send(ph, JSON.stringify(payload), opts); log.sent++; sentEps.push(ph.endpoint); }
       catch (err: any) {
         if (err?.statusCode === 404 || err?.statusCode === 410) dead.push(ph.endpoint);   // phone turned notifications off
         else log.errors.push(`send ${userId}: ${err?.statusCode ?? ""} ${err?.message ?? err}`);
@@ -1480,6 +1481,11 @@ export async function run(d: Deps) {
     if (error) log.errors.push("saving digests: " + error.message);
   }
   await removeDead();
+  // Delivery receipts: count what each phone was sent; flag phones that keep getting alerts but show none.
+  if (sentEps.length) {
+    const { data: flagged, error } = await d.db.rpc("push_mark_sent", { eps: sentEps });
+    if (error) log.errors.push("receipts: " + error.message); else log.flagged = Number(flagged) || 0;
+  }
   if (copies.length) await seenSet(d, copies);
   if (Object.keys(kinds).length) {
     try { await d.db.rpc("bump_notify_stats", { d: localParts("America/Chicago", d.now).date, counts: kinds }); } catch { /* stats are optional */ }
@@ -1773,9 +1779,35 @@ async function standingsRun(d: Deps, users: User[], out: Out, log: any) {
 }
 
 // ============================================================ web endpoint
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+
+// "Send me a test alert" from My Teams: a signed-in person, their own phones only, at most once a minute.
+export async function testAlert(db: any, token: string, appUrl: string, send: Deps["send"], now = Date.now()) {
+  const { data: u, error } = await db.auth.getUser(token);
+  if (error || !u?.user) return { status: 401, body: { error: "Please sign in again." } };
+  const uid = u.user.id, key = `test:${uid}`;
+  const { data: last } = await db.from("notify_meta").select("value").eq("key", key).maybeSingle();
+  if (last && now - Number(last.value) < 60e3) return { status: 429, body: { error: "One test a minute. Try again shortly." } };
+  await db.from("notify_meta").upsert({ key, value: String(now) });
+  const { data: phones } = await db.from("push_subscriptions").select("endpoint,p256dh,auth").eq("user_id", uid);
+  if (!phones?.length) return { status: 200, body: { sent: 0, phones: 0 } };
+  const payload = JSON.stringify({ title: "🔔 Test alert from Sports Digest", body: "If you see this, alerts reach this phone.", tag: `test-${now}`, url: appUrl + "#games" });
+  let sent = 0; const ok: string[] = [], dead: string[] = [];
+  for (const ph of phones) {
+    try { await send(ph, payload, { TTL: 600, urgency: "high" }); sent++; ok.push(ph.endpoint); }
+    catch (err: any) { if (err?.statusCode === 404 || err?.statusCode === 410) dead.push(ph.endpoint); }
+  }
+  if (ok.length) await db.rpc("push_mark_sent", { eps: ok });
+  if (dead.length) await db.from("push_subscriptions").delete().in("endpoint", dead);
+  return { status: 200, body: { sent, phones: phones.length, removed: dead.length } };
+}
+
 export async function handler(req: Request): Promise<Response> {
+  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
   const secret = Deno.env.get("CRON_SECRET") ?? "";
-  if (!secret || req.headers.get("x-cron-secret") !== secret) return new Response("Forbidden", { status: 403 });
+  const bearer = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const isTest = req.method === "POST" && bearer && req.headers.get("x-cron-secret") === null && new URL(req.url).searchParams.get("test") === "1";
+  if (!isTest && (!secret || req.headers.get("x-cron-secret") !== secret)) return new Response("Forbidden", { status: 403 });
   const pub = Deno.env.get("VAPID_PUBLIC_KEY"), priv = Deno.env.get("VAPID_PRIVATE_KEY");
   if (!pub || !priv) return new Response("Missing VAPID keys", { status: 500 });
   webpush.setVapidDetails(Deno.env.get("VAPID_SUBJECT") || "mailto:admin@example.com", pub, priv);
@@ -1784,6 +1816,15 @@ export async function handler(req: Request): Promise<Response> {
   if (!key) { try { key = Object.values(JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}"))[0] as string ?? ""; } catch { /* none */ } }
   if (!key) return new Response("No service key available", { status: 500 });
   const db = createClient(Deno.env.get("SUPABASE_URL")!, key, { auth: { persistSession: false } });
+  const sendPush: Deps["send"] = async (s, payload, opts) => {
+    await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, opts);
+  };
+  if (isTest) {
+    try {
+      const r = await testAlert(db, bearer, (Deno.env.get("APP_URL") ?? "").replace(/\/?$/, "/"), sendPush);
+      return Response.json(r.body, { status: r.status, headers: CORS });
+    } catch (err) { return Response.json({ error: String(err) }, { status: 500, headers: CORS }); }
+  }
   try {
     const log = await run({
       db, now: Date.now(), appUrl: (Deno.env.get("APP_URL") ?? "").replace(/\/?$/, "/"),
@@ -1792,9 +1833,7 @@ export async function handler(req: Request): Promise<Response> {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
       },
-      send: async (s, payload, opts) => {
-        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, opts);
-      },
+      send: sendPush,
     });
     return Response.json(log);
   } catch (err) {

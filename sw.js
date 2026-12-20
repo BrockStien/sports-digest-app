@@ -1,6 +1,6 @@
 // Lets the app open instantly, work as an installed app, and show notifications.
 // Bump VERSION whenever you change app files so phones pick up the update.
-const VERSION = "sd-v109";
+const VERSION = "sd-v110";
 const SHELL = [
   "./", "index.html", "style.css", "app.js", "config.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png",
@@ -40,6 +40,25 @@ self.addEventListener("fetch", event => {
 });
 
 // ---- Notifications from the game watcher
+// The app's public settings (Supabase address and public key), for delivery receipts.
+self.window = self;
+try { importScripts("config.js"); } catch (e) { /* receipts just won't be sent */ }
+
+// After an alert is on screen, tell the server this phone really showed it (a delivery receipt).
+// The phone's own sign-up address is the proof; nothing else about the phone or person is sent.
+async function sendReceipt() {
+  try {
+    const cfg = self.APP_CONFIG || {};
+    const sub = await self.registration.pushManager.getSubscription();
+    if (!sub || !cfg.SUPABASE_URL || !cfg.SUPABASE_ANON_KEY) return;
+    await fetch(cfg.SUPABASE_URL + "/rest/v1/rpc/push_shown", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: cfg.SUPABASE_ANON_KEY, Authorization: "Bearer " + cfg.SUPABASE_ANON_KEY },
+      body: JSON.stringify({ ep: sub.endpoint }),
+    });
+  } catch (e) { /* offline: the next alert's receipt clears it */ }
+}
+
 self.addEventListener("push", event => {
   let d = {};
   try { d = event.data ? event.data.json() : {}; } catch (e) { d = { body: event.data ? event.data.text() : "" }; }
@@ -50,7 +69,7 @@ self.addEventListener("push", event => {
     icon: "icons/icon-192.png",
     badge: "icons/icon-192.png",
     data: { url: d.url || "./#games" },
-  }));
+  }).then(sendReceipt));               // the alert is showing first; the receipt never delays it
 });
 
 // Tapping a notification opens the app (or brings it forward) on the Games tab.

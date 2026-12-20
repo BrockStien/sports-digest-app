@@ -1349,7 +1349,9 @@
     if (sub) {
       msg(`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
         <div><div style="font-weight:600">🔔 On for this phone</div><span class="small muted">Choose which alerts below.</span></div>
-        <button class="btn" id="phoneOff" style="height:40px">Turn off</button></div>`);
+        <button class="btn" id="phoneOff" style="height:40px">Turn off</button></div>
+        <button class="btn block" id="phoneTest" style="margin-top:10px">Send a test alert</button>`);
+      box.querySelector("#phoneTest").onclick = sendTestAlert;
       box.querySelector("#phoneOff").onclick = async () => { store.set("pushWanted", false); await phoneOff(); paintPhone(); toast("Notifications off for this phone."); };
     } else {
       msg(`<div style="font-weight:600">Get alerts on this phone</div>
@@ -1427,7 +1429,16 @@
     if (!PUSH_ON || !state.user || !state.sub || !pushSupported() || (isIOS && !standalone())) return;
     if (store.get("pushWanted") === false) return;                 // turned off by hand: leave it off
     const sub = Notification.permission === "granted" ? await currentSub() : null;
-    if (sub) { await syncPhone(sub); await dropOldSignup(sub.endpoint); if (state.pushLost) { state.pushLost = null; paintPushBanner(); } return; }
+    if (sub) {
+      await syncPhone(sub); await dropOldSignup(sub.endpoint);
+      // Delivery receipts: the server flags a phone that keeps getting alerts but never shows them.
+      // The phone still has a sign-up, but it's dead: swap it for a fresh one.
+      let suspect = false;
+      try { const { data } = await sb.from("push_subscriptions").select("suspect_at").eq("endpoint", sub.endpoint).maybeSingle(); suspect = !!data?.suspect_at; } catch { /* offline */ }
+      if (!suspect) { if (state.pushLost) { state.pushLost = null; paintPushBanner(); } return; }
+      state.pushOldEp = sub.endpoint;
+      try { await sub.unsubscribe(); } catch { /* go on */ }
+    }
     // No sign-up on this phone. Did it have one? (This phone remembers, or the server has one from this device.)
     const ua = navigator.userAgent.slice(0, 200), lastEp = store.get("pushEndpoint");
     if (lastEp) state.pushOldEp = lastEp;
@@ -1469,6 +1480,23 @@
          <button class="btn primary block" id="pushBack">🔔 Turn alerts back on</button></div>`;
     const b = box.querySelector("#pushBack");
     if (b) b.onclick = async () => { b.disabled = true; b.textContent = "Turning on…"; await phoneOn(); await keepPhoneOn(true); };
+  }
+
+  // "Send a test alert": the server sends one alert to this account's phones right away.
+  async function sendTestAlert() {
+    const b = document.getElementById("phoneTest");
+    if (b) { b.disabled = true; b.textContent = "Sending…"; }
+    try {
+      const { data: { session } } = await sb.auth.getSession();
+      const r = await fetch(CFG.SUPABASE_URL + "/functions/v1/notify?test=1", {
+        method: "POST", headers: { Authorization: "Bearer " + (session?.access_token || ""), apikey: CFG.SUPABASE_ANON_KEY, "Content-Type": "application/json" }, body: "{}",
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) toast(j.error || "Couldn't send a test alert.");
+      else if (!j.sent) toast("No phone is signed up for alerts yet. Tap Turn off, then turn notifications on again.");
+      else toast(`Test alert sent${j.phones > 1 ? ` to your ${j.phones} devices` : ""}. It should show up within a few seconds.`);
+    } catch { toast("Couldn't send a test alert. Check your connection."); }
+    setTimeout(() => { const btn = document.getElementById("phoneTest"); if (btn) { btn.disabled = false; btn.textContent = "Send a test alert"; } }, 5000);
   }
 
   // quiet = during sign-out/delete: don't complain if anything is already gone.
