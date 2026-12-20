@@ -277,6 +277,8 @@ export function isBigPlay(league: string, p: Play): boolean {
 }
 
 // Regulation length (periods/innings) and the deficit that counts as a comeback, by sport.
+// Pro teams go by nickname ("beat the Blues"); college teams by school ("beat Northern Michigan").
+const theTeam = (league: string) => ["cfb", "cbb", "chk"].includes(league) ? "" : "the ";
 const REGULATION: Record<string, number> = { nfl: 4, cfb: 4, nba: 4, cbb: 2, nhl: 3, chk: 3, mlb: 9 };
 const COMEBACK: Record<string, number> = { nfl: 10, cfb: 10, nba: 12, cbb: 10, nhl: 2, chk: 2, mlb: 3 };
 const MAX_DUNKS = 4;   // basketball big-play alerts per game
@@ -375,7 +377,7 @@ export function gameEvents(g: Game, prev: GameState | undefined): { alerts: Aler
       alerts.push({
         kind: "final", game: g, tag: `final-${g.key}`,
         title: `${lg.emoji} Final: ${score(g)}`,
-        body: w ? `${w.name} beat the ${l.name} ${Math.max(g.home.score, g.away.score)}–${Math.min(g.home.score, g.away.score)}.${/OT|SO|\//.test(g.detail) ? ` (${g.detail})` : ""}`
+        body: w ? `${w.name} beat ${theTeam(g.league)}${l.name} ${Math.max(g.home.score, g.away.score)}–${Math.min(g.home.score, g.away.score)}.${/OT|SO|\//.test(g.detail) ? ` (${g.detail})` : ""}`
                   + (g.league === "mlb" && w === g.home && g.period >= 9 && (prev?.hs ?? 0) <= (prev?.as ?? 0) ? " Walk-off win! 🎉" : "")
                 : g.home.score === g.away.score && g.home.score >= 0 ? `It ended in a ${g.home.score}–${g.away.score} tie${/OT/.test(g.detail) ? " after overtime" : ""}.` : `${g.detail || "Final"}.`,
       });
@@ -557,7 +559,7 @@ export function playerAlerts(g: Game, prev: GameState | undefined, next: GameSta
     const res = team.score > opp.score ? "win over" : team.score < opp.score ? "loss to" : "tie with";
     const last = p.name.split(" ").slice(1).join(" ") || p.name;
     out.push({ kind: "player", pid: p.id, game: g, tag: `pl-${g.key}-${p.id}`, title: `⭐ ${last} had a big game`,
-      body: `${line[0].toUpperCase()}${line.slice(1)} in the ${team.name}' ${Math.max(team.score, opp.score)}–${Math.min(team.score, opp.score)} ${res} ${opp.full || opp.name}`.replace(/s' /, "s' ").replace(/([^s])' /, "$1's ") });
+      body: `${line[0].toUpperCase()}${line.slice(1)} in ${theTeam(g.league)}${team.name}' ${Math.max(team.score, opp.score)}–${Math.min(team.score, opp.score)} ${res} ${opp.full || opp.name}`.replace(/s' /, "s' ").replace(/([^s])' /, "$1's ") });
   }
   return out;
 }
