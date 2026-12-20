@@ -902,7 +902,6 @@ body.hdr-hide #view .chat-head .brand-head { box-shadow: 0 3px 0 var(--brand-blu
 .lt.open .lt-chev { transform: rotate(180deg); }
 .lt-panel { margin-top: 8px; border: 1.5px solid var(--accent); border-radius: 10px; background: var(--card); padding: 8px 0 4px; }
 .lt-panel .search-wrap { margin: 0 10px 6px; }
-.lt-list { max-height: 62vh; overflow-y: auto; overscroll-behavior: contain; }
 .lt-grp { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: .05em; text-transform: uppercase; padding: 10px 12px 2px; border-top: 1px solid var(--rule); }
 .lt-grp:first-child { border-top: 0; }
 .lt-lg { appearance: none; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; background: none; border: 0; padding: 9px 12px; font: inherit; font-size: 15px; color: var(--muted); text-align: left; cursor: pointer; }
