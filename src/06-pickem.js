@@ -4,11 +4,11 @@
   // The owner picks which games count (their teams and/or every game in some leagues). Members pick
   // a winner for each game until it starts; picks show to everyone at game time. The game watcher
   // grades them after the final; the leaderboard is this week (Mon–Sun) and the season.
-  const PK_LEAGUES = [["nfl", "Every NFL game, by week"], ["cfb", "Top 25 games, by week"], ["nba", "Every NBA game, next 7 days"], ["nhl", "Every NHL game, next 7 days"], ["mlb", "Every MLB game, next 7 days"], ["cbb", "Games with a Top 25 team, next 7 days"]];
+  const PK_LEAGUES = [["nfl", "Every NFL game, by week"], ["cfb", "Top 25 games, by week"], ["nba", "Every NBA game, next 7 days"], ["nhl", "Every NHL game, next 7 days"], ["mlb", "Every MLB game, next 7 days"], ["cbb", "Games with a Top 25 team, next 7 days"], ["chk", "Games with a ranked team, next 7 days"]];
   // A group can run several Pick'ems, one of each kind: a whole league ("nfl", "nhl", ...) or "teams" (our teams).
   // Each has its own picks, leaderboard, tiebreaker and chat posts. Stored as { leagues: [...], teams: [...] }.
-  const PK_NAME = { nfl: "NFL", cfb: "College Football", nba: "NBA", nhl: "NHL", mlb: "MLB", cbb: "College Hoops", teams: "Our Teams" };
-  const PK_EMOJI = { nfl: "🏈", cfb: "🏈", nba: "🏀", cbb: "🏀", nhl: "🏒", mlb: "⚾", teams: "⭐" };
+  const PK_NAME = { nfl: "NFL", cfb: "College Football", nba: "NBA", nhl: "NHL", mlb: "MLB", cbb: "College Hoops", chk: "College Hockey", teams: "Our Teams" };
+  const PK_EMOJI = { nfl: "🏈", cfb: "🏈", nba: "🏀", cbb: "🏀", chk: "🏒", nhl: "🏒", mlb: "⚾", teams: "⭐" };
   const pkContests = set => [...((set && set.leagues) || []), ...((set && (set.teams || []).length) ? ["teams"] : [])];
   const pkTitle = c => PK_NAME[c] ? `${PK_NAME[c]} Pick'em` : "Pick'em";
   const pkSettingsFor = (set, c) => c === "teams" ? { leagues: [], teams: (set && set.teams) || [] } : { leagues: [c], teams: [] };
@@ -29,7 +29,7 @@
     let h = 0; for (const c of String(uid)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
     return `<span class="av" style="background:${AV_COLORS[h % AV_COLORS.length]}" title="${esc(name)}">${esc((name || "?").trim().charAt(0).toUpperCase())}</span>`;
   };
-  const TB_DEFAULT = { nfl: 45, cfb: 52, nba: 225, wnba: 165, cbb: 140, nhl: 6, mlb: 9 };
+  const TB_DEFAULT = { nfl: 45, cfb: 52, nba: 225, wnba: 165, cbb: 140, nhl: 6, chk: 6, mlb: 9 };
   const PK_WEEKLY = { nfl: { max: { 1: 4, 2: 18, 3: 5 } }, cfb: { max: { 2: 16, 3: 1 } } };
   const SEASON_TYPE = { 1: "Preseason", 2: "", 3: "Playoffs" };
   // Which week a pick counts toward. NFL and college football: the league's official week ("2026-2-13").
@@ -129,7 +129,7 @@
     const from = cal ? cal.at : now - 864e5, until = cal ? cal.end : now + 7 * 864e5;
     const keep = g => g.start && !g.postponed && g.home.id && g.away.id;
     const soon = g => +g.start >= from && +g.start < until;
-    const ranked = (lg, g) => !(lg === "cfb" || lg === "cbb") || g.home.rank || g.away.rank;
+    const ranked = (lg, g) => !(lg === "cfb" || lg === "cbb" || lg === "chk") || g.home.rank || g.away.rank;
     const jobs = [];
     for (const lg of settings.leagues || []) {
       if (!LEAGUE[lg] || !PK_WEEKLY[lg]) continue;
@@ -529,7 +529,7 @@
     return `<section class="card pk-tb" data-tb="${esc(gm.key)}">
       <div class="card-head">Tiebreaker<span>${esc(pkPeriodLabel(pk))}</span></div>
       <div class="pk-tb-body">
-        <div class="pk-tb-q">Total points in ${esc(gm.away.name)} @ ${esc(gm.home.name)}?</div>
+        <div class="pk-tb-q">Total ${gm.league === "nhl" || gm.league === "chk" ? "goals" : gm.league === "mlb" ? "runs" : "points"} in ${esc(gm.away.name)} @ ${esc(gm.home.name)}?</div>
         <div class="small muted">${esc(LEAGUE[gm.league].name)} · ${esc(new Intl.DateTimeFormat("en-US", { timeZone: state.sub.timezone, weekday: "short" }).format(gm.start))} ${esc(timeIn(gm.start, state.sub.timezone))}. Only used if the week ends in a tie; closest guess wins.</div>
         ${locked ? `<div class="pk-tb-locked">🔒 ${mine ? `Your guess: <b>${mine.guess}</b>` : "You didn't guess this week"}${total != null ? ` · ${gm.state === "post" ? "Final" : "So far"}: <b>${total}</b>` : ""}</div>
             ${others.length ? `<div class="pk-tb-all">${others.map(t => `<span class="pk-chip">${esc(nm(t.user_id))}: ${t.guess}</span>`).join("")}</div>` : ""}`

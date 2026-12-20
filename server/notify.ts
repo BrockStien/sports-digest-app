@@ -315,7 +315,8 @@ export function gameEvents(g: Game, prev: GameState | undefined): { alerts: Aler
         title: `⏱️ ${g.league === "mlb" ? "Extra innings" : "Overtime"}: ${score(g)}`, body: `${g.detail}${g.tv ? ` · ${g.tv}` : ""}` });
     }
     // Upset alert: a ranked college team losing late to an unranked or lower-ranked team.
-    const late = g.league === "cfb" ? g.period >= 4 : g.league === "cbb" ? g.period >= 2 && clockSeconds(g.clock) <= 600 : false;
+    const late = g.league === "cfb" ? g.period >= 4 : g.league === "cbb" ? g.period >= 2 && clockSeconds(g.clock) <= 600
+      : g.league === "chk" ? g.period >= 3 && (g.period > 3 || clockSeconds(g.clock) <= 600) : false;
     if (late && !prev?.upset && !firstLook) {
       const [fav, dog] = diff < 0 ? [g.home, g.away] : diff > 0 ? [g.away, g.home] : [null, null];
       if (fav && dog && fav.rank && (!dog.rank || dog.rank > fav.rank)) {
@@ -912,7 +913,7 @@ export function officialLabel(contest: string, type: number, week: number) {
   if (type === 3) return contest === "nfl" ? NFL_POST[week] ?? `Playoffs Week ${week}` : "Bowl season";
   return `${type === 1 ? "Preseason " : ""}Week ${week}`;
 }
-export const CONTEST_NAME: Record<string, string> = { nfl: "NFL", cfb: "College Football", nba: "NBA", wnba: "WNBA", nhl: "NHL", mlb: "MLB", cbb: "College Hoops", teams: "Our Teams" };
+export const CONTEST_NAME: Record<string, string> = { nfl: "NFL", cfb: "College Football", nba: "NBA", wnba: "WNBA", nhl: "NHL", mlb: "MLB", cbb: "College Hoops", chk: "College Hockey", teams: "Our Teams" };
 const contestsOf = (pickem: any): string[] => [...((pickem ?? {}).leagues ?? []), ...(((pickem ?? {}).teams ?? []).length ? ["teams"] : [])];
 type PickRow = { group_id: string; user_id: string; contest?: string; league: string; event_id: string; team_id: string; team_name: string; matchup: string; starts_at: string; result?: string | null };
 type Post = { title: string; body: string; lines?: string[]; action: "picks" | "results" | "board"; kind: string; contest?: string };
@@ -1010,9 +1011,9 @@ export function weekPost(rows: WeekRow[], names: Map<string, string>, label: str
 const evOff = (e: any) => /POSTPONED|CANCELED|CANCELLED/.test((e.competitions?.[0]?.status?.type ?? e.status?.type ?? {}).name ?? "");
 const evRanked = (e: any) => (e.competitions?.[0]?.competitors ?? []).some((c: any) => c?.curatedRank?.current && c.curatedRank.current <= 25);
 // The games a Pick'em week offered (same rules as the app's pick list): no postponed games;
-// college football and basketball only when a ranked team plays; optionally only games inside [from, until).
+// college football, basketball and hockey only when a ranked team plays; optionally only games inside [from, until).
 export function eligibleFrom(evs: any[], contest: string, from?: number, until?: number): Set<string> {
-  const rankedOnly = contest === "cfb" || contest === "cbb";
+  const rankedOnly = contest === "cfb" || contest === "cbb" || contest === "chk";
   return new Set(evs.filter(e => {
     if (evOff(e) || (rankedOnly && !evRanked(e))) return false;
     const t = Date.parse(e.date);
@@ -1094,7 +1095,7 @@ async function remindRun(d: Deps, phones: Map<string, any[]>, outbox: { userId: 
         const cs = e.competitions?.[0]?.competitors ?? [];
         const ranked = cs.some((c: any) => c?.curatedRank?.current && c.curatedRank.current <= 25);
         return { id: String(e.id), league: lg, start: Date.parse(e.date), teams: cs.map((c: any) => String(c?.team?.id ?? "")), ranked, st: e.status?.type?.name ?? "" };
-      }).filter((g: any) => Number.isFinite(g.start) && chicagoYmd(g.start) === ymd && !/POSTPONED|CANCELED/.test(g.st) && (!(lg === "cfb" || lg === "cbb") || g.ranked));
+      }).filter((g: any) => Number.isFinite(g.start) && chicagoYmd(g.start) === ymd && !/POSTPONED|CANCELED/.test(g.st) && (!(lg === "cfb" || lg === "cbb" || lg === "chk") || g.ranked));
     })().catch(err => { log.errors.push(`pickem reminder ${lg}: ${err}`); return []; }));
     return boards.get(lg)!;
   };
@@ -1742,12 +1743,13 @@ async function standingsRun(d: Deps, users: User[], out: Out, log: any) {
       });
     }
   }
-  // College: the new AP Top 25.
-  for (const lg of [...new Set(teams.map(t => t.league))].filter(l => l === "cfb" || l === "cbb")) {
+  // College: the new AP Top 25 (college hockey: the USCHO Top 20).
+  for (const lg of [...new Set(teams.map(t => t.league))].filter(l => l === "cfb" || l === "cbb" || l === "chk")) {
     let data: any;
     try { data = await d.fetchJSON(`${ESPN}/${LEAGUES[lg].path}/rankings`); }
     catch (err) { log.errors?.push?.(`rankings ${lg}: ${err}`); continue; }
-    const ap = (data.rankings ?? []).find((r: any) => /^AP/i.test(r.name ?? r.shortName ?? ""));
+    const POLL = lg === "chk" ? /^USCHO/i : /^AP/i, poll = lg === "chk" ? "USCHO" : "AP", top = lg === "chk" ? "Top 20" : "Top 25";
+    const ap = (data.rankings ?? []).find((r: any) => POLL.test(r.name ?? r.shortName ?? ""));
     if (!ap) continue;
     const pollKey = `apdate:${lg}`, pollDate = String(ap.date ?? ap.headline ?? "");
     const mine = teams.filter(t => t.league === lg);
@@ -1760,8 +1762,8 @@ async function standingsRun(d: Deps, users: User[], out: Out, log: any) {
       const k = `ap:${lg}:${t.id}`, old = seen.get(k);
       rows.push({ key: k, value: now });
       if (!old || old === now) continue;
-      const title = now === "NR" ? `📊 ${t.name} drop out of the AP Top 25` : old === "NR" ? `📊 ${t.name} enter the AP Top 25 at #${now}`
-        : `📊 ${t.name} are #${now} in the new AP poll (${Number(now) < Number(old) ? "up" : "down"} from #${old})`;
+      const title = now === "NR" ? `📊 ${t.name} drop out of the ${poll} ${top}` : old === "NR" ? `📊 ${t.name} enter the ${poll} ${top} at #${now}`
+        : `📊 ${t.name} are #${now} in the new ${poll} poll (${Number(now) < Number(old) ? "up" : "down"} from #${old})`;
       for (const u of t.users) out.push({ user: u, alert: { kind: "standings", game: null, tag: `ap-${t.id}`, title, body: LEAGUES[lg].name } });
     }
   }

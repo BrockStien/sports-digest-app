@@ -2,7 +2,7 @@
 // Shows your teams' games: live scores, today's start times, recent finals and what's next.
 // During a game: a live scoreboard (situation, last play, chance to win). Works on the home screen and lock screen.
 // It updates itself: every few hours it checks the app for a newer version of this script.
-const WIDGET_VERSION = 6;
+const WIDGET_VERSION = 7;
 
 // ========================= YOUR SETTINGS =========================
 // Your Sports Digest account. Paste the same two values as the app's config.js.
@@ -361,7 +361,7 @@ function ymdOf(date) { return fmtDate(new Date(date), "yyyyMMdd"); }
 async function liveInfo(g) {
   const tries = g.league === "cfb" ? ["", "groups=80", "groups=81"] : g.league === "cbb" ? ["", "groups=50"] : [""];
   for (const extra of tries) {
-    const q = `dates=${ymdOf(g.date)}${extra ? "&" + extra : ""}${g.league === "cfb" || g.league === "cbb" ? "&limit=400" : ""}`;
+    const q = `dates=${ymdOf(g.date)}${extra ? "&" + extra : ""}${g.league === "cfb" || g.league === "cbb" || g.league === "chk" ? "&limit=400" : ""}`;
     const data = await getJSON(`${ESPN}/${PATHS[g.league]}/scoreboard?${q}`);
     const ev = (data.events || []).find(e => String(e.id) === g.id);
     if (ev) return liveFromEvent(ev, g);
@@ -402,7 +402,7 @@ async function todaysGames(ok) {
   for (const lg of [...new Set(ok.map(r => r.fav.league))]) {
     const mine = ok.filter(r => r.fav.league === lg && r.myId);
     if (!mine.length) continue;
-    const extras = lg === "cfb" ? ["groups=80&limit=400", "groups=81&limit=400"] : lg === "cbb" ? ["groups=50&limit=400"] : [""];
+    const extras = lg === "cfb" ? ["groups=80&limit=400", "groups=81&limit=400"] : lg === "cbb" ? ["groups=50&limit=400"] : lg === "chk" ? ["limit=400"] : [""];
     const events = [];
     for (const d of dates) for (const x of extras) {
       if (lg === "cfb" && x.startsWith("groups=81") && mine.every(r => events.some(e => hasTeam(e, r.myId)))) continue;
