@@ -1860,21 +1860,19 @@
       <div class="card bars">${bar((st.teams || []).map(x => [x.team, x.fans]), ((st.teams || [])[0] || { fans: 1 }).fans)}</div>`;
   }
   function adminInvitesHtml() {
-    const s = state.sub, list = state.admin.invites || [];
+    const list = state.admin.invites || [];
     const link = c => `${location.origin}${location.pathname}#invite=${c}`;
     return `
       <h2>New invite link</h2>
       <div class="card inv-new">
-        <p class="small">Anyone who opens the link gets a sign-up screen with these teams already picked. They can change them before saving.</p>
+        <p class="small">Anyone who opens the link gets a sign-up screen with your note. They pick their own teams after signing up.</p>
         <input id="invNote" maxlength="80" placeholder="Note they'll see (optional), e.g. “Join our Vikings chat!”">
-        <div class="small muted" style="margin:8px 0 4px">Suggested teams (from your favorites)</div>
-        <div class="inv-teams">${(s.favorite_teams || []).map((f, i) => `<label class="inv-team"><input type="checkbox" data-inv-team="${i}" checked> ${esc(f)}</label>`).join("") || `<span class="small muted">You have no favorites yet.</span>`}</div>
         <button class="btn primary block" type="button" id="invMake">Create invite link</button>
       </div>
       <h2>Your invite links</h2>
       ${list.length ? `<div class="card">${list.map(i => `<div class="row inv-row ${i.active ? "" : "off"}">
           <div class="inv-main"><div><b>${esc(i.note || "Invite")}</b> ${i.active ? "" : `<span class="atag">turned off</span>`}</div>
-            <div class="small muted">${i.uses} sign-up${i.uses === 1 ? "" : "s"} · made ${esc(new Date(i.created_at).toLocaleDateString([], { month: "short", day: "numeric" }))} · ${esc((i.favorite_teams || []).slice(0, 4).join(", ") || "no teams")}${(i.favorite_teams || []).length > 4 ? "…" : ""}</div></div>
+            <div class="small muted">${i.uses} sign-up${i.uses === 1 ? "" : "s"} · made ${esc(new Date(i.created_at).toLocaleDateString([], { month: "short", day: "numeric" }))}</div></div>
           ${i.active ? `<div class="inv-btns"><button class="btn" type="button" data-inv-share="${esc(link(i.code))}">Share</button><button class="btn link small" type="button" data-inv-off="${esc(i.code)}">Turn off</button></div>` : ""}
         </div>`).join("")}</div>` : `<div class="empty">No invite links yet.</div>`}`;
   }
@@ -1883,8 +1881,7 @@
     const mk = box.querySelector("#invMake");
     if (mk) mk.onclick = async () => {
       mk.disabled = true;
-      const favorite_teams = [...box.querySelectorAll("[data-inv-team]")].filter(c => c.checked).map(c => s.favorite_teams[+c.dataset.invTeam]);
-      const { data, error } = await sb.rpc("admin_invites", { action: "create", payload: { note: box.querySelector("#invNote").value.trim(), favorite_teams, leagues: s.leagues } });
+      const { data, error } = await sb.rpc("admin_invites", { action: "create", payload: { note: box.querySelector("#invNote").value.trim(), leagues: s.leagues } });
       mk.disabled = false;
       if (error) { toast("Couldn't create: " + error.message); return; }
       a.invites = data; paintAdmin();
