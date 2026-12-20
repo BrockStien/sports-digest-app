@@ -14,6 +14,7 @@ export type GameState = {
 };
 export type Alert = { pid?: string; who?: string; champ?: string;   // champ: the title winner's team id (only their fans get it)   // player alerts: ESPN player id / player name (milestones)
   result?: boolean;   // a golf, race or fight result: comes through during quiet hours like a final
+  bigGame?: boolean;  // a followed player's post-game line: true when it was a big game (everyone following gets it)
  
   kind: "start" | "score" | "final" | "big" | "close" | "digest" | "highlight" | "milestone" | "drama" | "period"
       | "news" | "schedule" | "standings" | "tickets" | "event" | "player" | "title";

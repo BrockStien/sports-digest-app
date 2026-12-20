@@ -43,7 +43,8 @@ export async function run(d: Deps) {
     ...r, name: r.name ?? "", leagues: (r.leagues ?? []).filter((l: string) => LEAGUES[l] || EVENT_LEAGUES[l]),
     favs: new Set((r.favorite_teams ?? []).map((f: string) => f.toLowerCase())),
     players: (Array.isArray(r.favorite_players) ? r.favorite_players : []).filter((p: any) => p && p.id && p.league && p.team_id)
-      .map((p: any) => ({ league: String(p.league), id: String(p.id), name: String(p.name ?? ""), team_id: String(p.team_id), team: p.team })),
+      .map((p: any) => ({ league: String(p.league), id: String(p.id), name: String(p.name ?? ""), team_id: String(p.team_id), team: p.team,
+                          alerts: p.alerts === "all" || p.alerts === "off" ? p.alerts : "big" as const })),
   }));
   log.users = users.length; log.phones = phoneRows?.length ?? 0;
   const quiet = new Map<string, { tz: string; start: number; end: number }>();
@@ -163,17 +164,26 @@ export async function run(d: Deps) {
     const prev = prevStates.get(g.key);
     const { alerts, next } = gameEvents(g, prev);
     alerts.push(...summaryEvents(g, prev, next));
-    const followed = new Map<string, Player>();
-    for (const u of users) for (const p of u.players ?? []) if (p.league === g.league && (p.team_id === g.home.id || p.team_id === g.away.id)) followed.set(p.id, p);
-    alerts.push(...playerAlerts(g, prev, next, [...followed.values()]));
+    const followed = new Map<string, Player>(), everyGame = new Set<string>();
+    for (const u of users) for (const p of u.players ?? []) if (p.league === g.league && (p.team_id === g.home.id || p.team_id === g.away.id)) {
+      if (p.alerts === "off") continue;
+      if (!followed.has(p.id)) followed.set(p.id, p);
+      if (p.alerts === "all") everyGame.add(p.id);
+    }
+    alerts.push(...playerAlerts(g, prev, next, [...followed.values()], everyGame));
     const st = startAlerts(g, users, prev, d.now);
     next.startSent = st.sentTo;
     for (const a of [...alerts, ...st.alerts]) {
       for (const u of users) {
         if (a.onlyUser && a.onlyUser !== u.id) continue;
         if (a.kind === "title") { if (favSide(u, g)?.id === a.champ && u.notify_final) outbox.push({ user: u, alert: a }); continue; }
-        if (a.kind === "player") { if ((u.players ?? []).some(p => p.id === a.pid && p.league === g.league)) outbox.push({ user: u, alert: a }); continue; }
-        const fanOfPlayer = a.kind === "milestone" && a.who && u.notify_milestones && (u.players ?? []).some(p => p.league === g.league && p.name === a.who);
+        if (a.kind === "player") {
+          // Big games go to everyone following the player (unless off); other games only to "every game" followers.
+          const mine = (u.players ?? []).find(p => p.id === a.pid && p.league === g.league);
+          if (mine && mine.alerts !== "off" && (a.bigGame !== false || mine.alerts === "all")) outbox.push({ user: u, alert: a });
+          continue;
+        }
+        const fanOfPlayer = a.kind === "milestone" && a.who && u.notify_milestones && (u.players ?? []).some(p => p.league === g.league && p.name === a.who && p.alerts !== "off");
         if ((follows(u, g) && wants(u, a)) || fanOfPlayer) { if (!outbox.some(o => o.user === u && o.alert === a)) outbox.push({ user: u, alert: a }); }
       }
     }

@@ -49,7 +49,15 @@
     const list = on ? [...myPlayers(), { league: p.league, id: String(p.id), name: p.name, team_id: String(p.team_id), team: p.team || "" }]
       : myPlayers().filter(x => !(x.league === p.league && String(x.id) === String(p.id)));
     if (!(await setMyPlayers(list))) return null;
-    toast(on ? `⭐ Following ${p.name}. You'll get an alert after a big game.` : `Stopped following ${p.name}`);
+    // A player in a league you don't follow: turn that league on, so the player has a home in My Teams.
+    let turned = "";
+    const cur = (state.draft || state.sub).leagues || [];
+    if (on && LEAGUE[p.league] && !cur.includes(p.league)) {
+      const lg = LEAGUES.map(l => l.key).filter(x => x === p.league || cur.includes(x));
+      const { error } = await sb.from("subscribers").update({ leagues: lg }).eq("id", state.user.id);
+      if (!error) { state.sub.leagues = [...lg]; if (state.draft) state.draft.leagues = [...lg]; state.days = {}; state.sched = null; turned = LEAGUE[p.league].name; }
+    }
+    toast(on ? `⭐ Following ${p.name}${turned ? ` · turned on ${turned}` : ""}. You'll get an alert after a big game.` : `Stopped following ${p.name}`);
     document.querySelectorAll(`[data-follow="${CSS.escape(p.league + ":" + p.id)}"]`).forEach(b => paintFollowBtn(b, on));
     if (typeof repaintPlayersList === "function") repaintPlayersList();
     return on;

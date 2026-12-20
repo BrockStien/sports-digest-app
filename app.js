@@ -850,33 +850,19 @@
         <input id="name" type="text" maxlength="60" autocomplete="given-name" value="${esc(d.name)}">
       </div>
 
-      <div class="field">
-        <span class="label">Leagues</span>
-        <div class="leagues">${LEAGUES.map(l => `
-          <label class="check"><input type="checkbox" data-league="${l.key}" ${d.leagues.includes(l.key) ? "checked" : ""}>${esc(l.name)}</label>`).join("")}
+      <div class="field lt" id="lt">
+        <div class="lt-head"><span class="label">Leagues &amp; teams</span>
+          <button type="button" class="lt-btn" id="ltBtn" aria-expanded="false" aria-controls="ltPanel"><span class="lt-sum" id="ltSum"></span><span class="lt-chev" aria-hidden="true">⌄</span></button></div>
+        <div class="lt-panel hidden" id="ltPanel">
+          <div class="search-wrap">
+            <input id="teamSearch" type="search" placeholder="🔍 Find a team or player" autocomplete="off" enterkeyhint="search" aria-label="Find a team or player">
+            <div class="results hidden" id="results"></div>
+          </div>
+          <div id="ltList" class="lt-list"></div>
+          <div class="lt-foot"><button type="button" class="btn link" id="ltDone">Done</button></div>
         </div>
         <p class="error hidden" id="leagueErr">Pick at least one league.</p>
       </div>
-
-      <div class="field">
-        <label for="pickLeague">Favorite teams</label>
-        <div class="chips" id="chips"></div>
-        <div class="search-wrap">
-          <input id="teamSearch" type="search" placeholder="🔍 Find a team, golfer, fighter or driver" autocomplete="off" enterkeyhint="search">
-          <div class="results hidden" id="results"></div>
-        </div>
-        <div id="quickPicks" class="quick-picks"></div>
-        <details class="browse-all" id="browseAll">
-          <summary>Browse all teams &amp; athletes by league</summary>
-          <div class="picker stack">
-            <select id="pickLeague" aria-label="League"></select>
-            <select id="pickConf" aria-label="Conference" class="hidden"></select>
-            <select id="pickTeam" aria-label="Team"></select>
-          </div>
-        </details>
-        <p class="hint" id="teamHint">${first ? "Search for any team or athlete. Picking one from a sport you haven't checked turns that sport on." : "Favorites save as soon as you add or remove them. Picking one from a sport you haven't checked turns that sport on."}</p>
-      </div>
-      ${first ? "" : `<section class="card players-card" id="playersCard">${playersCardBody()}</section>`}
       ${first ? "" : `<button type="button" class="card set-link" id="openSettings"><span class="sg-icon">⚙︎</span><span class="sg-t"><b>Settings</b><span class="small muted">Email, alerts, calendar, phone & widget, appearance, account</span></span><span class="chev">›</span></button>`}
       </div>
 
@@ -936,33 +922,13 @@
       const m = { ...(store.get("setGroups") || {}) }; m[dt.dataset.grp] = dt.open; store.set("setGroups", m);
     }));
 
-    // leagues
-    view.querySelectorAll("[data-league]").forEach(cb => cb.onchange = () => {
-      const k = cb.dataset.league;
-      d.leagues = cb.checked ? [...new Set([...d.leagues, k])] : d.leagues.filter(x => x !== k);
-      d.leagues = LEAGUES.map(l => l.key).filter(x => d.leagues.includes(x));
-      document.getElementById("leagueErr").classList.add("hidden");
-      paintPicker(cb.checked ? k : null);
-      paintQuickPicks();
-    });
     // simple fields
     view.querySelector("#name").oninput = e => d.name = e.target.value;
     ["timezone", "ticket_links", "calendar_links", "email_frequency", "email_style"].forEach(id => view.querySelector("#" + id).onchange = e => d[id] = e.target.value);
     ["active", "calendar_attachment", "favorites_only_headlines"].forEach(id => view.querySelector("#" + id).onchange = e => d[id] = e.target.checked);
     ["reminder_minutes", "headlines_per_league"].forEach(id => view.querySelector("#" + id).oninput = e => d[id] = e.target.value);
     if (PUSH_ON) wireNotify(view, d);
-    wirePlayers();
-
-    paintChips();
-    paintPicker();
-    view.querySelector("#pickLeague").onchange = e => { state.pickConf = ""; paintPicker(e.target.value); };
-    view.querySelector("#pickConf").onchange = e => { state.pickConf = e.target.value; paintPicker(); };
-    const search = view.querySelector("#teamSearch");
-    search.oninput = () => paintResults(search.value);
-    search.onfocus = () => loadTeams(LEAGUES.map(l => l.key)).then(() => paintResults(search.value));   // every sport, not just checked ones
-    search.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); const b = document.querySelector("#results button"); if (b) b.click(); } };
-    view.querySelector("#pickTeam").onchange = e => { if (e.target.value) addFavorite(e.target.value, view.querySelector("#pickLeague").value); };
-    paintQuickPicks();
+    wireLT(first);
 
     view.querySelector("#save").onclick = save;
     view.querySelectorAll("[data-theme-pick]").forEach(b => b.onclick = async () => {
@@ -988,42 +954,27 @@
     return list.map(([k, label]) => `<option value="${esc(k)}" ${v === k ? "selected" : ""}>${esc(label)}</option>`).join("");
   }
 
-  function paintChips() {
-    const d = state.draft;
-    const box = document.getElementById("chips");
-    if (!box) return;
-    box.innerHTML = d.favorite_teams.length
-      ? d.favorite_teams.map((t, i) => `<span class="chip"><span class="star">★</span> ${esc(t)}<button aria-label="Remove ${esc(t)}" data-rm="${i}">×</button></span>`).join("")
-      : `<span class="small muted">No favorites yet.</span>`;
-    box.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => {
-      const gone = d.favorite_teams.splice(+b.dataset.rm, 1)[0]; paintChips(); paintQuickPicks(); paintPicker();
-      saveFavs().then(ok => ok && toast(`Removed ${gone}`));
-    });
-  }
-
-
   // Add a favorite. If it's from a sport that isn't checked, check it (with Undo). Saves right away once the
   // account exists (first-time setup still saves with the button at the bottom).
   function addFavorite(name, league) {
     const d = state.draft;
     name = String(name || "").trim().slice(0, 60);
     if (!name) return;
-    if (d.favorite_teams.some(t => t.toLowerCase() === name.toLowerCase())) { toast(`${name} is already a favorite`); paintPicker(); return; }
+    if (d.favorite_teams.some(t => t.toLowerCase() === name.toLowerCase())) { toast(`${name} is already a favorite`); return; }
     if (d.favorite_teams.length >= 60) { toast("That's the limit of 60 favorites"); return; }
     const turnOn = league && LEAGUE[league] && !d.leagues.includes(league) ? league : null;
     d.favorite_teams.push(name);
     if (turnOn) {
       d.leagues = LEAGUES.map(l => l.key).filter(x => x === turnOn || d.leagues.includes(x));
-      const cb = document.querySelector(`[data-league="${turnOn}"]`); if (cb) cb.checked = true;
       const le = document.getElementById("leagueErr"); if (le) le.classList.add("hidden");
     }
-    paintChips(); paintPicker(); paintQuickPicks();
+    paintLT();
     const s = document.getElementById("teamSearch");
     if (s && s.value) { s.value = ""; paintResults(""); }
     const undo = () => {
       d.favorite_teams = d.favorite_teams.filter(t => t !== name);
-      if (turnOn) { d.leagues = d.leagues.filter(x => x !== turnOn); const cb = document.querySelector(`[data-league="${turnOn}"]`); if (cb) cb.checked = false; }
-      paintChips(); paintPicker(); paintQuickPicks(); saveFavs();
+      if (turnOn) d.leagues = d.leagues.filter(x => x !== turnOn);
+      paintLT(); saveFavs();
     };
     saveFavs().then(ok => {
       if (!ok && state.sub) return;
@@ -1051,60 +1002,192 @@
   }
   // One-tap quick picks: big names in golf, UFC and racing (not already favorites).
   const QUICK = [["pga", "⛳ Golf", "most top-10s lately"], ["ufc", "🥊 UFC", "recent and upcoming main events"], ["f1", "🏁 F1", "standings"], ["nascar", "🏁 NASCAR", "standings"]];
-  async function paintQuickPicks() {
-    const box = document.getElementById("quickPicks");
-    if (!box) return;
-    const d = state.draft, chosen = new Set(d.favorite_teams.map(t => t.toLowerCase()));
-    const draw = () => {
-      const rows = QUICK.map(([k, label, why]) => {
-        const names = ((state.featured || {})[k] || []).filter(n => !chosen.has(n.toLowerCase())).slice(0, 8);
-        return names.length ? `<div class="qp-h">${esc(label)} <span>${esc(why)}</span></div><div class="qp-row">${names.map(n => `<button type="button" class="qp" data-qp="${esc(k)}" data-name="${esc(n)}">＋ ${esc(n)}</button>`).join("")}</div>` : "";
-      }).join("");
-      box.innerHTML = rows ? `<div class="small muted qp-title">Quick picks</div>${rows}` : "";
-      box.querySelectorAll("[data-qp]").forEach(b => b.onclick = () => addFavorite(b.dataset.name, b.dataset.qp));
-    };
-    draw();
-    const need = QUICK.map(q => q[0]).filter(k => !(state.featured || {})[k]);
-    if (need.length) { await loadTeams(need); if (document.getElementById("quickPicks") === box) draw(); }
+  // ---- Leagues & teams: one dropdown for leagues, the favorites in each, and followed players.
+  // Closed: a summary (leagues / teams / players). Open: leagues grouped Pro / College / Golf, racing, fighting;
+  // each checked league holds its favorites, followed players (last game, injury, alert choice), one-tap
+  // "stars" from your teams, quick picks (golf, UFC, racing) and "＋ Add a team". Leagues you uncheck keep
+  // their favorites saved (hidden) until you check them again.
+  const COLLEGE = new Set(["cfb", "cbb", "chk"]);
+  const LT_GROUPS = [["Pro", k => !COLLEGE.has(k) && !isPeople(k)], ["College", k => COLLEGE.has(k)], ["Golf, racing, fighting", k => isPeople(k)]];
+  const LG_SHORT = { cfb: "CFB", cbb: "CBB", chk: "College hockey", pga: "Golf", f1: "F1", nascar: "NASCAR" };
+  const PLAYER_LEAGUES = new Set(["nfl", "nba", "nhl", "mlb", "cfb", "cbb", "chk"]);   // leagues the teams function has player lines for
+  const ltState = () => (state.lt = state.lt || { open: false, add: "", conf: "", lines: {}, stars: {}, asked: {} });
+  const sameName = (t, n) => [t.name, t.nick, t.short, t.abbr].some(x => x && x.toLowerCase() === n);
+  const favTeam = (name, k) => { const n = name.toLowerCase(); return (state.teams[k] || []).find(t => sameName(t, n)); };
+  // A school can be a favorite in three college sports; a name in no list we have shows under "Other favorites".
+  const favLeagues = name => LEAGUES.map(l => l.key).filter(k => favTeam(name, k));
+  const allLoaded = () => LEAGUES.every(l => state.teams[l.key]);
+  function shortFav(name) {
+    for (const l of LEAGUES) {
+      const t = favTeam(name, l.key);
+      if (t) return isPeople(l.key) ? name.split(" ").slice(-1)[0] : t.nick || t.short || name;
+    }
+    return name.split(" ").slice(-1)[0];
   }
-
-  async function paintPicker(leagueKey) {
-    const d = state.draft;
-    const lgSel = document.getElementById("pickLeague"), teamSel = document.getElementById("pickTeam");
-    if (!lgSel || !teamSel) return;
-    const teamLeagues = [...d.leagues.filter(k => LEAGUE[k]), ...LEAGUES.map(l => l.key).filter(k => !d.leagues.includes(k))];
-    lgSel.disabled = false;
-    const cur = leagueKey && teamLeagues.includes(leagueKey) ? leagueKey
-      : teamLeagues.includes(lgSel.value) ? lgSel.value : teamLeagues[0];
-    lgSel.innerHTML = teamLeagues.map(k => `<option value="${k}" ${k === cur ? "selected" : ""}>${esc(LEAGUE[k].name)}</option>`).join("");
-    teamSel.classList.remove("hidden");
-    if (!state.teams[cur]) {
-      teamSel.disabled = true; teamSel.innerHTML = `<option>Loading teams…</option>`;
-      await loadTeams([cur]);
-      if (document.getElementById("pickLeague") !== lgSel || lgSel.value !== cur) return;   // screen or league changed meanwhile
+  const lastName = n => String(n || "").split(" ").slice(1).join(" ") || n;
+  const more = (arr, n = 3) => arr.length ? arr.slice(0, n).join(", ") + (arr.length > n ? ` +${arr.length - n}` : "") : "";
+  // Favorites you can see: in a checked league, or not found in any list (shown under "Other").
+  const visibleFavs = d => d.favorite_teams.filter(n => { const ls = favLeagues(n); return !allLoaded() || !ls.length || ls.some(k => d.leagues.includes(k)); });
+  function paintLTSummary() {
+    const box = document.getElementById("ltSum");
+    if (!box) return;
+    const d = state.draft, pl = state.sub ? myPlayers().filter(p => d.leagues.includes(p.league)) : [];
+    const teams = more(visibleFavs(d).map(shortFav)), players = more(pl.map(p => lastName(p.name)));
+    box.innerHTML = `<span>${esc(more(d.leagues.map(k => LG_SHORT[k] || LEAGUE[k].name)) || "Pick your leagues")}</span>`
+      + `<span class="muted">${esc(teams || "No favorite teams yet")}</span>`
+      + (players ? `<span class="muted">★ ${esc(players)}</span>` : "");
+  }
+  function paintLT() {
+    paintLTSummary();
+    const panel = document.getElementById("ltPanel"), btn = document.getElementById("ltBtn");
+    if (!panel || !btn) return;
+    const L = ltState();
+    panel.classList.toggle("hidden", !L.open);
+    btn.setAttribute("aria-expanded", String(L.open));
+    document.getElementById("lt").classList.toggle("open", L.open);
+    if (L.open) paintLTList();
+  }
+  const ltAvatar = (p, line) => {
+    const c = line && /^[0-9a-f]{6}$/i.test(line.color || "") ? `#${line.color}` : "";
+    const txt = (line && line.jersey) || String(p.name || "?").split(" ").map(w => w[0]).join("").slice(0, 2);
+    return `<span class="lt-av" ${c ? `style="background:${c};color:#fff"` : ""}>${esc(txt)}</span>`;
+  };
+  function lineText(ln) {
+    if (!ln || !ln.last) return "";
+    const when = ln.last.date ? new Date(ln.last.date).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
+    return [ln.last.line || "No stats", `${ln.last.result ? ln.last.result + " " : ""}${ln.last.vs}`, when].filter(Boolean).join(" · ");
+  }
+  function paintLTList() {
+    const box = document.getElementById("ltList");
+    if (!box) return;
+    const d = state.draft, L = ltState(), signedUp = !!state.sub;
+    if (!allLoaded()) {
+      box.innerHTML = `<div class="row small muted">Loading leagues…</div>`;
+      loadTeams(LEAGUES.map(l => l.key)).then(() => { if (ltState().open) paintLT(); });
+      return;
     }
     const chosen = new Set(d.favorite_teams.map(t => t.toLowerCase()));
-    const all = [...(state.teams[cur] || [])].sort((a, b) => a.name.localeCompare(b.name));
-    // College: conference dropdown, and the team list grouped by conference.
-    const confSel = document.getElementById("pickConf");
-    const confs = state.confs[cur] || [];
-    if (confSel) {
-      confSel.classList.toggle("hidden", !confs.length);
-      if (state.pickConf && !confs.includes(state.pickConf)) state.pickConf = "";
-      const word = ["cfb", "cbb", "chk"].includes(cur) ? "conferences" : "divisions";
-      confSel.innerHTML = `<option value="">All ${word}</option>` +
-        confs.map(c => `<option value="${esc(c)}" ${c === state.pickConf ? "selected" : ""}>${esc(c)}</option>`).join("");
-    }
-    const list = confs.length && state.pickConf ? all.filter(t => t.conf === state.pickConf) : all;
-    const opt = t => `<option value="${esc(t.name)}" ${chosen.has(t.name.toLowerCase()) ? "disabled" : ""}>${esc(t.name)}${chosen.has(t.name.toLowerCase()) ? " ★" : ""}</option>`;
-    teamSel.disabled = !list.length;
-    teamSel.innerHTML = !list.length ? (isPeople(cur)
-        ? `<option>No list right now. Use the search box above.</option>`
-        : `<option>Couldn't load teams. Close and reopen the app to try again.</option>`)
-      : `<option value="">＋ Choose a ${isPeople(cur) ? PEOPLE[LEAGUE[cur].kind] : "team"}…</option>` + (confs.length && !state.pickConf
-        ? confs.map(c => `<optgroup label="${esc(c)}">${list.filter(t => t.conf === c).map(opt).join("")}</optgroup>`).join("")
-        : list.map(opt).join(""));
+    const word = k => isPeople(k) ? PEOPLE[LEAGUE[k].kind] : "team";
+    const an = w => (/^[aeiou]/i.test(w) ? "an " : "a ") + w;
+    const leagueBlock = k => {
+      const on = d.leagues.includes(k);
+      const row = `<button type="button" class="lt-lg ${on ? "on" : ""}" role="checkbox" aria-checked="${on}" data-lt-lg="${k}"><span>${esc(LEAGUE[k].name)}</span><span class="lt-box" aria-hidden="true">${on ? "✓" : ""}</span></button>`;
+      if (!on) return row;
+      const favs = d.favorite_teams.filter(n => favLeagues(n).includes(k));
+      const favRows = favs.map(n => { const t = favTeam(n, k) || {};
+        return `<div class="lt-item">${t.logo && !isPeople(k) ? `<img class="logo" src="${esc(t.logo)}" alt="" loading="lazy">` : `<span class="logo sport-ic">${SPORT_IC[LEAGUE[k].kind || k] || "★"}</span>`}<span class="lt-nm">${esc(n)}</span>
+          <button type="button" class="lt-x" data-lt-rm="${esc(n)}" aria-label="Remove ${esc(n)}">✕</button></div>`; }).join("");
+      let extra = "";
+      if (isPeople(k)) {
+        const q = QUICK.find(x => x[0] === k), picks = ((state.featured || {})[k] || []).filter(n => !chosen.has(n.toLowerCase())).slice(0, 6);
+        if (picks.length) extra += `<div class="lt-sub">Quick picks${q ? ` · ${esc(q[2])}` : ""}</div><div class="lt-chips">${picks.map(n => `<button type="button" class="lt-chip" data-lt-qp="${k}" data-name="${esc(n)}">＋ ${esc(n)}</button>`).join("")}</div>`;
+      } else if (signedUp) {
+        const mine = myPlayers().filter(p => p.league === k);
+        if (mine.length) extra += `<div class="lt-sub">Players you follow</div>` + mine.map(p => {
+          const ln = L.lines[`${k}:${p.id}`], inj = ln && ln.injury, mode = p.alerts || "big";
+          return `<div class="lt-item lt-pl">${ltAvatar(p, ln)}<span class="lt-nm">${playerLink(k, { id: p.id, displayName: p.name }, p.name)}${inj ? ` <span class="inj ${/out|reserve/i.test(inj) ? "out" : /doubt/i.test(inj) ? "doubt" : "q"}">${esc(inj)}</span>` : ""}
+              <span class="small muted lt-line">${esc(lineText(ln) || p.team || "")}</span>
+              <label class="lt-alert-wrap"><span aria-hidden="true">🔔</span><select class="lt-alert" data-lt-alert="${esc(k)}:${esc(p.id)}" aria-label="Alerts for ${esc(p.name)}">${[["big", "Alerts after big games"], ["all", "Alert after every game"], ["off", "No alerts"]].map(([v, l]) => `<option value="${v}" ${mode === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></span>
+            <button type="button" class="lt-x" data-lt-unf="${esc(k)}:${esc(p.id)}" aria-label="Stop following ${esc(p.name)}">✕</button></div>`;
+        }).join("");
+        const stars = favs.flatMap(n => { const t = favTeam(n, k); return t && t.id ? (L.stars[`${k}:${t.id}`] || []).map(x => ({ ...x, team: t })) : []; })
+          .filter(x => !followingPlayer(k, x.id)).slice(0, 6);
+        if (stars.length) extra += `<div class="lt-sub">Stars on your ${favs.length === 1 ? esc(shortFav(favs[0])) : "teams"}</div><div class="lt-chips">${stars.map(x =>
+          `<button type="button" class="lt-chip" data-lt-star="${esc(k)}:${esc(x.id)}" data-name="${esc(x.name)}" data-team-id="${esc(x.team.id)}" data-team="${esc(x.team.name)}">＋ ${esc(x.name)} <span class="muted">${esc(x.stat || x.pos || "")}</span></button>`).join("")}</div>`;
+      }
+      // "＋ Add a team": a list for just this league (college: pick a conference first).
+      let add = `<button type="button" class="lt-add" data-lt-add="${k}">＋ Add ${an(word(k))}</button>`;
+      if (L.add === k) {
+        const confs = state.confs[k] || [], conf = confs.includes(L.conf) ? L.conf : "";
+        const list = [...(state.teams[k] || [])].filter(t => !conf || t.conf === conf).sort((a, b) => a.name.localeCompare(b.name));
+        add = `<div class="lt-addbox">${confs.length ? `<select id="ltConf" aria-label="Conference"><option value="">All ${COLLEGE.has(k) ? "conferences" : "divisions"}</option>${confs.map(c => `<option value="${esc(c)}" ${c === conf ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : ""}
+          <select id="ltPick" data-league="${k}" aria-label="Choose ${an(word(k))}"><option value="">＋ Choose ${an(word(k))}…</option>${list.map(t => `<option value="${esc(t.name)}" ${chosen.has(t.name.toLowerCase()) ? "disabled" : ""}>${esc(t.name)}${chosen.has(t.name.toLowerCase()) ? " ★" : ""}</option>`).join("")}</select>
+          <button type="button" class="btn link small" data-lt-add="">Cancel</button></div>`;
+      }
+      return row + `<div class="lt-nest">${favRows}${extra}${add}</div>`;
+    };
+    const other = d.favorite_teams.filter(n => !favLeagues(n).length);
+    box.innerHTML = LT_GROUPS.map(([label, test]) => `<div class="lt-grp">${esc(label)}</div>${LEAGUES.map(l => l.key).filter(test).map(leagueBlock).join("")}`).join("")
+      + (other.length ? `<div class="lt-grp">Other favorites</div><div class="lt-nest">${other.map(n => `<div class="lt-item"><span class="logo sport-ic">★</span><span class="lt-nm">${esc(n)}</span><button type="button" class="lt-x" data-lt-rm="${esc(n)}" aria-label="Remove ${esc(n)}">✕</button></div>`).join("")}</div>` : "");
+    wireLTList(box);
+    loadLTExtras();
   }
+  function wireLTList(box) {
+    const d = state.draft, L = ltState();
+    box.querySelectorAll("[data-lt-lg]").forEach(b => b.onclick = () => {
+      const k = b.dataset.ltLg, on = d.leagues.includes(k);
+      if (on && d.leagues.length === 1) { toast("Keep at least one league"); return; }
+      d.leagues = on ? d.leagues.filter(x => x !== k) : LEAGUES.map(l => l.key).filter(x => x === k || d.leagues.includes(x));
+      if (L.add === k) L.add = "";
+      document.getElementById("leagueErr").classList.add("hidden");
+      paintLT(); saveFavs();
+    });
+    box.querySelectorAll("[data-lt-rm]").forEach(b => b.onclick = () => {
+      const name = b.dataset.ltRm, i = d.favorite_teams.indexOf(name);
+      if (i < 0) return;
+      d.favorite_teams.splice(i, 1); paintLT();
+      saveFavs().then(ok => ok && toastUndo(`Removed ${name}`, () => { if (!d.favorite_teams.includes(name)) d.favorite_teams.splice(Math.min(i, d.favorite_teams.length), 0, name); paintLT(); saveFavs(); }));
+    });
+    box.querySelectorAll("[data-lt-qp]").forEach(b => b.onclick = () => addFavorite(b.dataset.name, b.dataset.ltQp));
+    box.querySelectorAll("[data-lt-add]").forEach(b => b.onclick = () => { L.add = b.dataset.ltAdd; L.conf = ""; paintLTList(); const s = document.getElementById("ltPick"); if (s) s.focus(); });
+    const conf = box.querySelector("#ltConf"); if (conf) conf.onchange = () => { L.conf = conf.value; paintLTList(); };
+    const pick = box.querySelector("#ltPick"); if (pick) pick.onchange = () => { if (pick.value) { L.add = ""; addFavorite(pick.value, pick.dataset.league); } };
+    box.querySelectorAll("[data-lt-star]").forEach(b => b.onclick = async () => {
+      const [league, id] = b.dataset.ltStar.split(":");
+      b.disabled = true;
+      await toggleFollowPlayer({ league, id, name: b.dataset.name, team_id: b.dataset.teamId, team: b.dataset.team });
+      paintLT();
+    });
+    box.querySelectorAll("[data-lt-unf]").forEach(b => b.onclick = async () => {
+      const [league, id] = b.dataset.ltUnf.split(":"), p = myPlayers().find(x => x.league === league && String(x.id) === id);
+      if (!p) return;
+      b.disabled = true;
+      if (await toggleFollowPlayer({ ...p }) === false) toastUndo(`Stopped following ${p.name}`, async () => { await setMyPlayers([...myPlayers(), p]); paintLT(); });
+      paintLT();
+    });
+    box.querySelectorAll("[data-lt-alert]").forEach(sel => sel.onchange = async () => {
+      const [league, id] = sel.dataset.ltAlert.split(":");
+      const list = myPlayers().map(p => p.league === league && String(p.id) === id ? { ...p, alerts: sel.value } : p);
+      const p = list.find(x => x.league === league && String(x.id) === id);
+      if (await setMyPlayers(list)) toast(sel.value === "off" ? `No alerts for ${p.name}` : sel.value === "all" ? `${p.name}: a line after every game` : `${p.name}: alerts after big games`);
+      paintLT();
+    });
+  }
+  // Player lines (last game, injury) and team stars come from the teams function, a few lines each.
+  function loadLTExtras() {
+    if (!state.sub) return;
+    const d = state.draft, L = ltState(), jobs = [];
+    for (const k of d.leagues.filter(x => PLAYER_LEAGUES.has(x))) {
+      const ids = myPlayers().filter(p => p.league === k && !L.asked[`pl:${k}:${p.id}`]).map(p => String(p.id));
+      for (let i = 0; i < ids.length; i += 12) {
+        const chunk = ids.slice(i, i + 12); chunk.forEach(id => L.asked[`pl:${k}:${id}`] = true);
+        jobs.push(getJSON(`${FN()}/teams?league=${k}&players=${chunk.join(",")}`).then(j => { for (const p of j.players || []) L.lines[`${k}:${p.id}`] = p; }).catch(() => {}));
+      }
+      for (const n of d.favorite_teams) {
+        const t = favTeam(n, k);
+        if (!t || !t.id || L.asked[`st:${k}:${t.id}`]) continue;
+        L.asked[`st:${k}:${t.id}`] = true;
+        jobs.push(getJSON(`${FN()}/teams?league=${k}&stars=${t.id}`).then(j => { L.stars[`${k}:${t.id}`] = j.stars || []; }).catch(() => {}));
+      }
+    }
+    if (jobs.length) Promise.all(jobs).then(() => { if (ltState().open && document.getElementById("ltList")) paintLTList(); });
+  }
+  function wireLT(first) {
+    const L = ltState();
+    if (first) L.open = true;   // first-time setup: open, so nobody misses picking leagues
+    const toggle = open => { L.open = open; if (!open) L.add = ""; paintLT(); };
+    document.getElementById("ltBtn").onclick = () => toggle(!L.open);
+    document.getElementById("ltDone").onclick = () => { toggle(false); document.getElementById("ltBtn").focus(); };
+    const search = document.getElementById("teamSearch");
+    search.oninput = () => paintResults(search.value);
+    search.onfocus = () => loadTeams(LEAGUES.map(l => l.key)).then(() => paintResults(search.value));   // every sport, not just checked ones
+    search.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); const b = document.querySelector("#results button"); if (b) b.click(); } };
+    paintLT();
+    // The summary's short names need the team lists: load your leagues' lists in the background.
+    if (!allLoaded()) loadTeams(state.draft.leagues).then(paintLTSummary);
+  }
+  // ESPN search result -> our league key (team sports), e.g. "nhl".
+  const slugToLeague = slug => Object.keys(LEAGUE).find(k => !isPeople(k) && LEAGUE[k].path && LEAGUE[k].path.split("/").pop() === slug);
 
   // Search box: matching teams from all your leagues, tap one to add it.
   function paintResults(q) {
@@ -1132,11 +1215,20 @@
     if (q.length >= 3) espnPeople(q, peopleOn).then(found => {
       if ((document.getElementById("teamSearch") || {}).value?.trim().toLowerCase() !== q) return;   // typed more since
       const seen = new Set([...hits.map(t => t.name.toLowerCase()), ...chosen]);
-      const extra = found.filter(f => !seen.has(f.name.toLowerCase())).slice(0, 10);
-      if (!extra.length) return;
+      const extra = found.filter(f => !f.player && !seen.has(f.name.toLowerCase())).slice(0, 10);
+      const players = state.sub ? found.filter(f => f.player).slice(0, 8) : [];
+      if (!extra.length && !players.length) return;
       if (!hits.length) box.innerHTML = "";
-      box.insertAdjacentHTML("beforeend", extra.map((f, i) => `<button type="button" data-espn="${i}"><span class="logo sport-ic">${SPORT_IC[LEAGUE[f.league].kind] || "★"}</span><span>${esc(f.name)}</span><span class="lg">${esc(LEAGUE[f.league].name)}${d.leagues.includes(f.league) ? "" : " · turns it on"}</span></button>`).join(""));
+      box.insertAdjacentHTML("beforeend", extra.map((f, i) => `<button type="button" data-espn="${i}"><span class="logo sport-ic">${SPORT_IC[LEAGUE[f.league].kind] || "★"}</span><span>${esc(f.name)}</span><span class="lg">${esc(LEAGUE[f.league].name)}${d.leagues.includes(f.league) ? "" : " · turns it on"}</span></button>`).join("")
+        + (players.length ? `<div class="lt-sub res-sub">Players</div>` + players.map((f, i) => `<button type="button" data-espnpl="${i}"><span class="logo sport-ic">${SPORT_IC[f.league] || "★"}</span><span>${esc(f.name)}</span><span class="lg">${esc([f.team, LEAGUE[f.league].name].filter(Boolean).join(" · "))}${d.leagues.includes(f.league) ? "" : " · turns it on"} · ${followingPlayer(f.league, f.id) ? "★ Following" : "☆ Follow"}</span></button>`).join("") : ""));
       box.querySelectorAll("[data-espn]").forEach(b => b.onclick = () => addFavorite(extra[+b.dataset.espn].name, extra[+b.dataset.espn].league));
+      box.querySelectorAll("[data-espnpl]").forEach(b => b.onclick = async () => {
+        const f = players[+b.dataset.espnpl], wasOn = followingPlayer(f.league, f.id);
+        b.disabled = true;
+        const r = await toggleFollowPlayer({ league: f.league, id: f.id, name: f.name, team: f.team });
+        if (r !== null && !wasOn) { const s2 = document.getElementById("teamSearch"); if (s2) { s2.value = ""; paintResults(""); } }
+        b.disabled = false; paintLT();
+      });
     });
   }
   const SPORT_IC = { golf: "⛳", fight: "🥊", race: "🏁", nfl: "🏈", cfb: "🏈", nba: "🏀", wnba: "🏀", cbb: "🏀", chk: "🏒", nhl: "🏒", mlb: "⚾" };
@@ -1154,7 +1246,10 @@
         const out = [];
         for (const r of j.results || []) for (const c of r.contents || []) {
           const lg = leagues.find(k => c.type === "player" && (c.defaultLeagueSlug === ESPN_PEOPLE[k] || (k === "ufc" && c.sport === "mma")));
-          if (lg && c.displayName) out.push({ name: c.displayName, league: lg });
+          if (lg && c.displayName) { out.push({ name: c.displayName, league: lg }); continue; }
+          // Team-sport players: followed (☆), not favorites.
+          const tl = c.type === "player" && slugToLeague(c.defaultLeagueSlug || c.league || ""), pid = ((/a:(\d+)/.exec(c.uid || "")) || [])[1];
+          if (tl && pid && c.displayName && !out.some(o => o.player && o.id === pid)) out.push({ player: true, name: c.displayName, league: tl, id: pid, team: c.subtitle || "" });
         }
         peopleCache.set(key, out); res(out);
       } catch (e) { res([]); }
@@ -1226,51 +1321,8 @@
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
-  // ---- Players you follow (any team): list, and a search box (ESPN's player search).
-  function playersCardBody() {
-    const list = myPlayers();
-    return `<div class="card-head"><span>⭐ Players you follow</span><span class="small muted">${list.length || ""}</span></div>
-      ${list.map(p => `<div class="row pf-row"><div class="pf-t">${playerLink(p.league, { id: p.id, displayName: p.name }, p.name)}
-          <div class="small muted">${esc([p.team, (LEAGUE[p.league] || {}).name].filter(Boolean).join(" · "))}</div></div>${followBtn(p.league, p.id, p.name, p.team_id, p.team)}</div>`).join("")}
-      <div class="row pf-search"><input type="search" id="plSearch" placeholder="Find a player, e.g. Kaprizov" autocomplete="off" aria-label="Find a player"></div>
-      <div id="plResults"></div>
-      <p class="hint pf-hint">${list.length ? "You'll get an alert after each big game." : "Follow players on any team and get an alert after their big games."} You can also tap ☆ on a team's roster or a player's page.</p>`;
-  }
-  // ESPN's search: league from the result's league slug, player id from its uid ("s:70~l:90~a:3942335").
-  const slugToLeague = slug => Object.keys(LEAGUE).find(k => !isPeople(k) && LEAGUE[k].path && LEAGUE[k].path.split("/").pop() === slug);
-  function wirePlayers() {
-    const box = document.getElementById("playersCard");
-    if (!box) return;
-    const inp = box.querySelector("#plSearch"), out = box.querySelector("#plResults");
-    let t = null, seq = 0;
-    inp.oninput = () => {
-      clearTimeout(t);
-      const q = inp.value.trim();
-      if (q.length < 3) { out.innerHTML = ""; return; }
-      t = setTimeout(async () => {
-        const my = ++seq;
-        out.innerHTML = `<div class="row small muted">Searching…</div>`;
-        try {
-          const j = await getJSON(`https://site.web.api.espn.com/apis/search/v2?${qs({ query: q, limit: 12, type: "player" })}`);
-          if (my !== seq) return;
-          const hits = ((j.results || []).find(r => r.type === "player") || {}).contents || [];
-          const rows = hits.map(c => ({ league: slugToLeague(c.defaultLeagueSlug || c.league || ""), id: ((/a:(\d+)/.exec(c.uid || "")) || [])[1], name: c.displayName || "", team: c.subtitle || "" }))
-            .filter(r => r.league && r.id).slice(0, 8);
-          out.innerHTML = rows.length ? rows.map(r => `<div class="row pf-row pf-hit"><div class="pf-t"><b>${esc(r.name)}</b><div class="small muted">${esc([r.team, LEAGUE[r.league].name].filter(Boolean).join(" · "))}</div></div>
-              ${followBtn(r.league, r.id, r.name, "", r.team, true)}</div>`).join("") : `<div class="row small muted">No players found for “${esc(q)}”.</div>`;
-        } catch { if (my === seq) out.innerHTML = `<div class="row small muted">Search isn't working right now. Try again in a minute.</div>`; }
-      }, 350);
-    };
-  }
-  // After following / unfollowing anywhere: refresh the list (keeps the search box and results).
-  function repaintPlayersList() {
-    const box = document.getElementById("playersCard");
-    if (!box) return;
-    const keep = box.querySelector("#plSearch").value, res = box.querySelector("#plResults").innerHTML;
-    box.innerHTML = playersCardBody();
-    box.querySelector("#plSearch").value = keep; box.querySelector("#plResults").innerHTML = res;
-    wirePlayers();
-  }
+  // After following / unfollowing a player anywhere (rosters, player pages): refresh Leagues & teams.
+  function repaintPlayersList() { if (document.getElementById("lt")) paintLT(); }
 
   function notifySection(d) {
     const sw = (id, title, hint) => `<div class="switch-row"><div class="txt"><div>${title}</div>${hint ? `<span class="small muted">${hint}</span>` : ""}</div>
@@ -2374,7 +2426,15 @@
     const list = on ? [...myPlayers(), { league: p.league, id: String(p.id), name: p.name, team_id: String(p.team_id), team: p.team || "" }]
       : myPlayers().filter(x => !(x.league === p.league && String(x.id) === String(p.id)));
     if (!(await setMyPlayers(list))) return null;
-    toast(on ? `⭐ Following ${p.name}. You'll get an alert after a big game.` : `Stopped following ${p.name}`);
+    // A player in a league you don't follow: turn that league on, so the player has a home in My Teams.
+    let turned = "";
+    const cur = (state.draft || state.sub).leagues || [];
+    if (on && LEAGUE[p.league] && !cur.includes(p.league)) {
+      const lg = LEAGUES.map(l => l.key).filter(x => x === p.league || cur.includes(x));
+      const { error } = await sb.from("subscribers").update({ leagues: lg }).eq("id", state.user.id);
+      if (!error) { state.sub.leagues = [...lg]; if (state.draft) state.draft.leagues = [...lg]; state.days = {}; state.sched = null; turned = LEAGUE[p.league].name; }
+    }
+    toast(on ? `⭐ Following ${p.name}${turned ? ` · turned on ${turned}` : ""}. You'll get an alert after a big game.` : `Stopped following ${p.name}`);
     document.querySelectorAll(`[data-follow="${CSS.escape(p.league + ":" + p.id)}"]`).forEach(b => paintFollowBtn(b, on));
     if (typeof repaintPlayersList === "function") repaintPlayersList();
     return on;

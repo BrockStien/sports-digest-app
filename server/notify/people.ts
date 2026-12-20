@@ -13,7 +13,8 @@ export type User = {
   notify_ticket_price?: number; notify_events?: boolean;
   players?: Player[];   // players followed (ESPN ids), on any team
 };
-export type Player = { league: string; id: string; name: string; team_id: string; team?: string };
+// alerts: "big" (default) = only after a big game, "all" = a stat line after every game, "off" = follow without alerts.
+export type Player = { league: string; id: string; name: string; team_id: string; team?: string; alerts?: "big" | "all" | "off" };
 
 // Quiet hours: [start, end) in the person's own time zone; start > end wraps past midnight (23 -> 7).
 export function isQuiet(q: { tz: string; start: number; end: number } | undefined, now: number): boolean {

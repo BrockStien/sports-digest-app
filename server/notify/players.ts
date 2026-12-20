@@ -131,8 +131,37 @@ export function bigGameLine(league: string, rows: { group: string; s: Record<str
   }
   return null;
 }
-// After the final: one alert per followed player who had a big game. Done once per game (state.pl).
-export function playerAlerts(g: Game, prev: GameState | undefined, next: GameState, followed: Player[]): Alert[] {
+// A plain line for any game the player was in (for "every game" followers): null if they didn't play.
+export function gameLine(league: string, rows: { group: string; s: Record<string, number> }[]): string | null {
+  if (!rows.length) return null;
+  const n = (k: string, g?: RegExp) => rows.filter(r => !g || g.test(r.group)).reduce((a, r) => a + (r.s[k] ?? 0), 0);
+  const mx = (k: string) => Math.max(0, ...rows.map(r => r.s[k] ?? 0));
+  const pl = (x: number, one: string, many = one + "s") => `${x} ${x === 1 ? one : many}`;
+  if (league === "nhl" || league === "chk") {
+    if (rows.some(r => "SV" in r.s)) return `${pl(mx("SV"), "save")}, ${pl(mx("GA"), "goal")} allowed`;
+    const g = mx("G"), a = mx("A"), sog = mx("S") || mx("SOG");
+    return g || a ? [g ? pl(g, "goal") : "", a ? pl(a, "assist") : ""].filter(Boolean).join(", ") : `no points${sog ? `, ${pl(sog, "shot")}` : ""}`;
+  }
+  if (["nba", "wnba", "cbb"].includes(league)) {
+    const pts = n("PTS"), reb = n("REB"), ast = n("AST");
+    return `${pl(pts, "point")}, ${pl(reb, "rebound")}, ${pl(ast, "assist")}`;
+  }
+  if (league === "nfl" || league === "cfb") {
+    const pyd = n("YDS", /pass/i), ryd = n("YDS", /rush/i), cyd = n("YDS", /receiv/i), rec = n("REC", /receiv/i), td = n("TD", /pass|rush|receiv/i);
+    const bits = [pyd ? `${pyd} passing yards` : "", ryd ? `${ryd} rushing yards` : "", rec || cyd ? `${pl(rec, "catch", "catches")} for ${cyd} yards` : "", td ? pl(td, "TD") : ""].filter(Boolean);
+    return bits.length ? bits.join(", ") : null;
+  }
+  if (league === "mlb") {
+    const pitch = rows.find(r => "IP" in r.s);
+    if (pitch) return `${pitch.s.IP ?? 0} innings, ${pl(pitch.s.K ?? 0, "strikeout")}, ${pl(pitch.s.ER ?? 0, "earned run")}`;
+    const bat = rows.find(r => "AB" in r.s);
+    if (bat) return [`${bat.s.H ?? 0}-for-${bat.s.AB ?? 0}`, bat.s.HR ? pl(bat.s.HR, "home run") : "", bat.s.RBI ? `${bat.s.RBI} RBI` : ""].filter(Boolean).join(", ");
+  }
+  return null;
+}
+// After the final: one alert per followed player who had a big game (or any game, for "every game" followers).
+// Done once per game (state.pl).
+export function playerAlerts(g: Game, prev: GameState | undefined, next: GameState, followed: Player[], everyGame: Set<string> = new Set()): Alert[] {
   if (g.state !== "post" || prev?.pl || !g.summary || !followed.length) return [];
   next.pl = true;
   if (!prev || prev.state === "post") return [];   // first look at an already-finished game: no old news
@@ -140,12 +169,14 @@ export function playerAlerts(g: Game, prev: GameState | undefined, next: GameSta
   const out: Alert[] = [];
   for (const p of followed) {
     const mine = rows.filter(r => r.id === p.id);
-    const line = bigGameLine(g.league, mine);
+    const big = bigGameLine(g.league, mine);
+    // "Every game" followers also get a plain stat line after games that weren't big (if the player played).
+    const line = big ?? (everyGame.has(p.id) ? gameLine(g.league, mine) : null);
     if (!line) continue;
     const team = p.team_id === g.home.id ? g.home : g.away, opp = team === g.home ? g.away : g.home;
     const res = team.score > opp.score ? "win over" : team.score < opp.score ? "loss to" : "tie with";
     const last = p.name.split(" ").slice(1).join(" ") || p.name;
-    out.push({ kind: "player", pid: p.id, game: g, tag: `pl-${g.key}-${p.id}`, title: `⭐ ${last} had a big game`,
+    out.push({ kind: "player", pid: p.id, game: g, bigGame: !!big, tag: `pl-${g.key}-${p.id}`, title: big ? `⭐ ${last} had a big game` : `⭐ ${last}'s game`,
       body: `${line[0].toUpperCase()}${line.slice(1)} in ${theTeam(g.league)}${team.name}' ${Math.max(team.score, opp.score)}–${Math.min(team.score, opp.score)} ${res} ${opp.full || opp.name}`.replace(/s' /, "s' ").replace(/([^s])' /, "$1's ") });
   }
   return out;

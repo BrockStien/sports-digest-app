@@ -254,6 +254,73 @@ async function nextSeason(league: string) {
   return { league, year: null, start: null };
 }
 
+// ---- My Teams helpers -----------------------------------------------------------------------------
+// ?league=nhl&stars=30 -> up to 3 of a team's leading players this season, for one-tap follows:
+// the leader of each of ESPN's stat categories in turn (goals, assists, points...), no repeats.
+async function currentYear(league: string): Promise<number> {
+  try {
+    const sb = await espn(`https://site.api.espn.com/apis/site/v2/sports/${PATHS[league]}/scoreboard?limit=1`);
+    return +(sb?.season?.year || sb?.leagues?.[0]?.season?.year) || new Date().getUTCFullYear();
+  } catch { return new Date().getUTCFullYear(); }
+}
+async function teamStars(league: string, teamId: string) {
+  const y = await currentYear(league);
+  for (const year of [y, y - 1]) {          // before a season starts, last season's leaders
+    let data: any = null;
+    try { data = await espn(`https://sports.core.api.espn.com/v2/sports/${CORE[league]}/seasons/${year}/types/2/teams/${teamId}/leaders`); } catch { continue; }
+    const cats = (data?.categories ?? []).filter((c: any) => (c.leaders ?? []).length && !/\+\/-|plusMinus/i.test(`${c.abbreviation} ${c.name}`));
+    const picked: { id: string; ref: string; stat: string }[] = [];
+    for (let rank = 0; rank < 3 && picked.length < 3; rank++)
+      for (const c of cats) {
+        const l = c.leaders[rank]; const ref = String(l?.athlete?.$ref || ""); const id = (/athletes\/(\d+)/.exec(ref) || [])[1];
+        // NFL leaders read "118/178, 1276 YDS, 5 TD...": keep just the number for the category.
+        const dv = String(l?.displayValue ?? ""), num = dv.includes(",") && Number.isFinite(+l?.value) ? Math.round(+l.value).toLocaleString("en-US") : dv;
+        if (id && !picked.some(p => p.id === id)) picked.push({ id, ref, stat: `${num} ${String(c.shortDisplayName || "").length <= 6 && c.shortDisplayName ? c.shortDisplayName : c.abbreviation || ""}`.trim() });
+        if (picked.length >= 3) break;
+      }
+    if (!picked.length) continue;
+    const stars = await Promise.all(picked.map(async p => {
+      try {
+        const a = await espn(p.ref.replace(/^http:/, "https:"));
+        return { id: p.id, name: a.displayName || a.fullName || "", pos: a.position?.abbreviation || "", jersey: a.jersey || "", stat: p.stat };
+      } catch { return null; }
+    }));
+    return { league, team: teamId, year, stars: stars.filter((x: any) => x && x.name) };
+  }
+  return { league, team: teamId, stars: [] };
+}
+
+// ?league=nhl&players=3942335,4565233 -> for followed players: injury status and last game's line.
+// (ESPN's player overview is ~500 KB; the phone only gets a few lines.)
+const LINE_PICK: Record<string, string[]> = {
+  nhl: ["G", "A", "SV", "GA"], chk: ["G", "A", "SV", "GA"],
+  nba: ["PTS", "REB", "AST"], wnba: ["PTS", "REB", "AST"], cbb: ["PTS", "REB", "AST"],
+  nfl: ["YDS", "TD", "REC", "CAR", "INT", "TOT", "SACK"], cfb: ["YDS", "TD", "REC", "CAR", "INT", "TOT", "SACK"],
+  mlb: ["H", "AB", "HR", "RBI", "IP", "K", "ER"],
+};
+async function playerLine(league: string, id: string) {
+  const base = `https://site.web.api.espn.com/apis/common/v3/sports/${PATHS[league]}/athletes/${id}`;
+  const [bio, ov] = await Promise.all([espn(base).catch(() => ({})), espn(`${base}/overview`).catch(() => ({}))]);
+  const a = (bio as any).athlete || {}, inj = (a.injuries ?? [])[0];
+  const gl = (ov as any).gameLog || {}, st = (gl.statistics ?? [])[0] || {}, labels: string[] = st.labels ?? [];
+  const ev = (st.events ?? [])[0], info = ev ? (gl.events ?? {})[ev.eventId] || {} : null;
+  let last = null;
+  if (ev && info) {
+    const val = (l: string) => labels.includes(l) ? String((ev.stats ?? [])[labels.indexOf(l)] ?? "") : "";
+    let line: string;
+    if (league === "mlb" && val("AB") && !val("IP")) {         // hitters: "2-for-4 · 1 HR · 3 RBI"
+      line = [`${val("H") || 0}-for-${val("AB")}`, ...["HR", "RBI"].filter(l => +val(l) > 0).map(l => `${val(l)} ${l}`)].join(" · ");
+    } else {
+      line = (LINE_PICK[league] ?? labels.slice(0, 3)).filter(l => labels.includes(l))
+        .map(l => ({ l, v: val(l) })).filter(x => x.v !== "" && x.v !== "0" && x.v !== "0.0").slice(0, 3).map(b => `${b.v} ${b.l}`).join(" · ");
+    }
+    last = { date: info.gameDate || "", vs: `${info.atVs || "vs"} ${info.opponent?.abbreviation || ""}`.trim(), result: info.gameResult || "",
+             line, game: String(ev.eventId || "") };
+  }
+  return { id, name: a.displayName || "", jersey: a.jersey || "", color: a.team?.color || "", team: a.team?.displayName || "", team_id: String(a.team?.id || ""),
+           injury: inj?.status || "", last };
+}
+
 const json = (body: string, status = 200) =>
   new Response(body, { status, headers: { ...CORS, "Content-Type": "application/json", ...(status === 200 ? { "Cache-Control": "public, max-age=21600" } : {}) } });   // 6 hours
 
@@ -272,6 +339,26 @@ Deno.serve(async (req) => {
     const body = JSON.stringify(await nextSeason(league));
     cache.set(ck, { at: Date.now(), body });
     return json(body);
+  }
+  const starsFor = params.get("stars") || "";
+  if (starsFor) {
+    if (!/^\d{1,10}$/.test(starsFor) || !CORE[league]) return json(JSON.stringify({ error: "bad team" }), 400);
+    const ck = `stars:${league}:${starsFor}`, h = cache.get(ck);
+    if (h && Date.now() - h.at < 6 * 3600e3) return json(h.body);
+    const body = JSON.stringify(await teamStars(league, starsFor));
+    cache.set(ck, { at: Date.now(), body });
+    return json(body);
+  }
+  const playerIds = (params.get("players") || "").split(",").filter(x => /^\d{1,12}$/.test(x)).slice(0, 12);
+  if (playerIds.length) {
+    if (!CORE[league]) return json(JSON.stringify({ error: "bad league" }), 400);
+    const players = await Promise.all(playerIds.map(async id => {
+      const ck = `pl:${league}:${id}`, h = cache.get(ck);
+      if (h && Date.now() - h.at < 10 * 60e3) return JSON.parse(h.body);
+      try { const p = await playerLine(league, id); cache.set(ck, { at: Date.now(), body: JSON.stringify(p) }); return p; }
+      catch { return { id, injury: "", last: null }; }
+    }));
+    return teamJson(JSON.stringify({ league, players }));
   }
   const teamId = params.get("team") || "";
   if (teamId) {
