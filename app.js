@@ -1057,9 +1057,20 @@
     const when = ln.last.date ? new Date(ln.last.date).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
     return [ln.last.line || "No stats", `${ln.last.result ? ln.last.result + " " : ""}${ln.last.vs}`, when].filter(Boolean).join(" · ");
   }
+  // Redraw the open list without moving it: whatever row was on screen (the one you tapped, or the first
+  // visible league) stays at the same spot, so the page never jumps under your finger.
   function paintLTList() {
     const box = document.getElementById("ltList");
     if (!box) return;
+    const rows = [...box.querySelectorAll("[data-lt-lg]")];
+    const tapped = ltState().tapped && box.querySelector(`[data-lt-lg="${ltState().tapped}"]`);
+    const anchor = tapped || rows.find(r => r.getBoundingClientRect().top >= 0) || null;
+    const key = anchor && anchor.dataset.ltLg, top = anchor ? anchor.getBoundingClientRect().top : 0;
+    ltState().tapped = "";
+    paintLTListNow(box);
+    if (key) { const again = box.querySelector(`[data-lt-lg="${key}"]`); if (again) window.scrollBy(0, again.getBoundingClientRect().top - top); }
+  }
+  function paintLTListNow(box) {
     const d = state.draft, L = ltState(), signedUp = !!state.sub;
     if (!allLoaded()) {
       box.innerHTML = `<div class="row small muted">Loading leagues…</div>`;
@@ -1114,6 +1125,9 @@
   }
   function wireLTList(box) {
     const d = state.draft, L = ltState();
+    const mark = el => { const blk = el.closest("[data-lt-lg]") || (el.closest(".lt-nest") || {}).previousElementSibling; if (blk && blk.dataset) L.tapped = blk.dataset.ltLg || ""; };
+    box.addEventListener("click", e => mark(e.target), true);
+    box.addEventListener("change", e => mark(e.target), true);
     box.querySelectorAll("[data-lt-lg]").forEach(b => b.onclick = () => {
       const k = b.dataset.ltLg, on = d.leagues.includes(k);
       if (on && d.leagues.length === 1) { toast("Keep at least one league"); return; }
