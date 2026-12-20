@@ -909,7 +909,7 @@
           </div>`)}
       </div>
 
-      <div class="savebar"><button class="btn primary block" id="save">${first ? "Start my daily email" : "Save changes"}</button></div>
+      <div class="savebar${mode === "teams" && !first ? " hidden" : ""}" id="saveBar"><button class="btn primary block" id="save">${first ? "Start my daily email" : "Save changes"}</button></div>
       ${first ? `<p class="small muted center">Signed in as ${esc(state.user.email)} · <button type="button" class="btn link small" id="firstSignout">Sign out</button></p>` : ""}
       </div>`;
     const toS = () => { state.teamsView = "settings"; renderTeams(); window.scrollTo(0, 0); };
@@ -922,7 +922,11 @@
     }));
 
     // simple fields
-    view.querySelector("#name").oninput = e => d.name = e.target.value;
+    // On My Teams, leagues, teams and players save as you tap: "Save changes" only shows once you edit your name.
+    view.querySelector("#name").oninput = e => {
+      d.name = e.target.value;
+      if (mode === "teams" && !first) view.querySelector("#saveBar").classList.toggle("hidden", String(d.name).trim() === String((state.sub || {}).name || "").trim());
+    };
     ["timezone", "ticket_links", "calendar_links", "email_frequency", "email_style"].forEach(id => view.querySelector("#" + id).onchange = e => d[id] = e.target.value);
     ["active", "calendar_attachment", "favorites_only_headlines"].forEach(id => view.querySelector("#" + id).onchange = e => d[id] = e.target.checked);
     ["reminder_minutes", "headlines_per_league"].forEach(id => view.querySelector("#" + id).oninput = e => d[id] = e.target.value);
