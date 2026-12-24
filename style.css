@@ -457,8 +457,12 @@ tr.tap td.tm::after { content: " ›"; }
 
 /* Pick'em */
 .pk-game { padding: 10px 12px; }
-.pk-meta { margin-bottom: 8px; }
-.pk-sides { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; }
+/* Time · TV on the left (wraps if long), Preview always on the first line at the right; space below for the ✓ badge */
+.pk-meta { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+.pk-meta-t { flex: 1; min-width: 0; }
+.pk-meta .pk-preview { float: none; flex: none; }
+/* Both teams always the same width, however long the names */
+.pk-sides { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: stretch; }
 .pk-at { align-self: center; color: var(--muted); font-size: 13px; }
 .pk-side { position: relative; display: flex; align-items: stretch; min-height: 52px; border-radius: 10px; border: 1.5px solid var(--rule); background: var(--card); }
 .pk-logo { flex: none; width: 46px; display: grid; place-items: center; background: none; border: 0; border-right: 1px solid var(--rule); border-radius: 9px 0 0 9px; cursor: pointer; padding: 0; color: var(--muted); font: inherit; font-size: 11px; font-weight: 700; }

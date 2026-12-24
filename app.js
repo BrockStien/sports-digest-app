@@ -3086,7 +3086,7 @@
         const everyone = locked ? (all.get(k) || []) : [];
         const when = gm.state === "in" ? `<span class="live">● ${esc(gm.detail)}</span>` : gm.state === "post" ? esc(gm.detail || "Final") : esc(gm.tbd ? "Time TBD" : timeIn(gm.start, s.timezone));
         return `<section class="card pk-game">
-          <div class="pk-meta small muted">${showDay ? `${esc(LEAGUE[gm.league].name)} · ${esc(day(gm.start))} · ` : ""}${when}${gm.tv ? " · " + esc(gm.tv) : ""}${locked ? " · 🔒" : ""}
+          <div class="pk-meta small muted"><span class="pk-meta-t">${showDay ? `${esc(LEAGUE[gm.league].name)} · ${esc(day(gm.start))} · ` : ""}${when}${gm.tv ? " · " + esc(gm.tv) : ""}${locked ? " · 🔒" : ""}</span>
             <button type="button" class="pk-preview" data-open-game="${esc(gm.key)}">📊 ${gm.state === "pre" ? "Preview" : "Stats"}</button></div>
           <div class="pk-sides">${side(gm.away)}<span class="pk-at">@</span>${side(gm.home)}</div>
           ${everyone.length >= 2 || (everyone.length === 1 && everyone[0].user_id !== me()) ? pkSplit(gm, everyone, nameOfM) : ""}
