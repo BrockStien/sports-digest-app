@@ -3508,8 +3508,10 @@
   // ------------------------------------------------------------------- news
   function articleIsFav(a, favs) {
     // Same rules as the email: ESPN's team tags first, then full names in the headline.
-    for (const c of a.categories || []) {
-      if (c.type !== "team") continue;
+    // Team tags only count on stories about a few teams: roundups (playoff picture, power rankings,
+    // "all 32 teams", bowl picks, betting) are tagged with 17-170 teams and aren't news about yours.
+    const teamTags = (a.categories || []).filter(c => c.type === "team");
+    for (const c of teamTags.length <= 5 ? teamTags : []) {
       const t = c.team || {};
       const tags = [c.description, t.description, t.abbreviation, t.name].filter(Boolean).map(x => String(x).toLowerCase());
       if (tags.some(x => favs.has(x))) return true;
