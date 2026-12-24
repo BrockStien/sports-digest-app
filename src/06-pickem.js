@@ -362,6 +362,7 @@
       const el = e.target, pk = state.pk;
       mode = "off";
       if (!document.getElementById("pkNav") || !pk || pk.setup || e.touches.length !== 1) return;
+      if (e.touches[0].clientX <= EDGE) return;   // from the left edge: that's "swipe to go back"
       if (el.closest("input, textarea, select, .pk-contests, .brand-head")) return;
       inBar = !!el.closest(".pk-strip");
       x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); dx = 0; mode = "wait";

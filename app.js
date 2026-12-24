@@ -2962,6 +2962,7 @@
       const el = e.target, pk = state.pk;
       mode = "off";
       if (!document.getElementById("pkNav") || !pk || pk.setup || e.touches.length !== 1) return;
+      if (e.touches[0].clientX <= EDGE) return;   // from the left edge: that's "swipe to go back"
       if (el.closest("input, textarea, select, .pk-contests, .brand-head")) return;
       inBar = !!el.closest(".pk-strip");
       x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); dx = 0; mode = "wait";
@@ -4641,6 +4642,51 @@
 
   // ==================================================== 09-start.js
   // ---------------------------------------------------------------- start
+  // Swipe to go back (Dec 24): slide from the left edge of the screen, like other iPhone apps. Works on any
+  // screen with a ‹ back button (team, game and player pages, Pick'em, a chat, Settings, Admin): the page
+  // follows your finger, and letting go past a third of the screen (or a quick flick) taps ‹ for you.
+  // Starts only within EDGE px of the left edge, so Pick'em's left/right week swipe still works everywhere else.
+  const EDGE = 28;
+  (() => {
+    let x0 = 0, y0 = 0, t0 = 0, dx = 0, mode = "off", btn = null;
+    const view = () => document.getElementById("view");
+    const backBtn = () => [...document.querySelectorAll("#view .btn.back")].find(b => b.offsetParent !== null && !b.disabled) || null;
+    const reset = animate => { const v = view(); if (!v) return; v.style.transition = animate ? "transform .2s cubic-bezier(.2,.8,.2,1)" : "none"; v.style.transform = ""; v.style.boxShadow = ""; };
+    document.addEventListener("touchstart", e => {
+      mode = "off";
+      if (e.touches.length !== 1 || e.touches[0].clientX > EDGE) return;
+      btn = backBtn();
+      if (!btn) return;
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); dx = 0; mode = "wait";
+    }, { passive: true });
+    document.addEventListener("touchmove", e => {
+      if (mode === "off") return;
+      const t = e.touches[0], mx = t.clientX - x0, my = t.clientY - y0;
+      if (mode === "wait") {
+        if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+        mode = mx > 0 && Math.abs(mx) > Math.abs(my) * 1.2 ? "back" : "off";
+        if (mode === "off") return;
+      }
+      e.preventDefault();
+      dx = Math.max(0, mx);
+      const v = view(); if (!v) return;
+      v.style.transition = "none";
+      v.style.transform = `translateX(${dx}px)`;
+      v.style.boxShadow = "-8px 0 24px rgba(0,0,0,.18)";
+    }, { passive: false });
+    const end = () => {
+      const was = mode; mode = "off";
+      if (was !== "back") return;
+      const fast = dx / Math.max(1, Date.now() - t0) > 0.5;
+      if (!(dx > window.innerWidth / 3 || (fast && dx > 50)) || !btn) return reset(true);
+      const v = view();
+      v.style.transition = "transform .15s ease-in";
+      v.style.transform = `translateX(${window.innerWidth}px)`;
+      setTimeout(() => { btn.click(); reset(false); window.scrollTo(0, 0); }, 150);
+    };
+    document.addEventListener("touchend", end);
+    document.addEventListener("touchcancel", () => { if (mode === "back") reset(true); mode = "off"; });
+  })();
   setInterval(() => {
     if (document.visibilityState !== "visible" || !state.sub) return;
     if (state.tab === "today" && state.day === 0) loadDay(0);   // live scores
