@@ -49,6 +49,7 @@
     calendar_attachment: true, reminder_minutes: 30, ticket_links: "favorites",
     theme: "system", email_style: "detailed", email_frequency: "daily",
     favorite_players: [],   // players followed on any team (saved right away when you tap ☆)
+    betting_links: true,    // DraftKings links in the betting lines box (Settings › Appearance)
   };
   const PUSH_ON = !!(CFG.VAPID_PUBLIC_KEY && CFG.VAPID_PUBLIC_KEY.length > 40);
   const NOTIFY_DEFAULTS = {
@@ -203,7 +204,20 @@
     if (!o || (!o.details && o.overUnder == null)) return null;
     const close = x => (x && (x.close || x.current || x.open)) || {};
     const ps = o.pointSpread || {}, ml = o.moneyline || {}, tot = o.total || {};
+    // DraftKings links: ESPN wraps DraftKings' own address (preurl) in a tracking link. Keep only the
+    // DraftKings address, e.g. sportsbook.draftkings.com/event/35244438?outcomes=… (that bet in the bet slip).
+    const dk = x => {
+      const href = ((x || {}).link || {}).href || "";
+      try {
+        const u = new URL(href), pre = u.searchParams.get("preurl") || href;
+        const d = new URL(pre);
+        return d.protocol === "https:" && /(^|\.)draftkings\.com$/.test(d.hostname) && /^\/event\/\d+/.test(d.pathname) ? d.href : "";
+      } catch { return ""; }
+    };
+    const links = { game: dk(o), spreadAway: dk(close(ps.away)), spreadHome: dk(close(ps.home)), over: dk(close(tot.over)), under: dk(close(tot.under)), mlAway: dk(close(ml.away)), mlHome: dk(close(ml.home)) };
+    if (!links.game) links.game = (Object.values(links).find(Boolean) || "").split("?")[0];
     return {
+      links,
       provider: (o.provider || {}).name || "",
       details: o.details || "",
       spread: { away: close(ps.away), home: close(ps.home) },
@@ -926,12 +940,14 @@
         ${PUSH_ON ? grp("alerts", "🔔", "Alerts", "Turn on for this phone, choose which alerts", notifySection(d)) : ""}
         ${first ? "" : grp("calendar", "📅", "Calendar sync", "Your games in your phone's calendar", noH2(calendarSync()))}
         ${grp("phone", "📱", "Phone & widget", "Home Screen app and widget setup", noH2(phoneSetup()))}
-        ${grp("look", "🎨", "Appearance", "Light, dark or match your phone", `
+        ${grp("look", "🎨", "Appearance", "Light or dark, betting links", `
           <div class="theme-pick" role="group" aria-label="Appearance">
             ${[["system", "System", "linear-gradient(135deg,#fff 50%,#1b1b1f 50%)"], ["light", "Light", "#fff"], ["dark", "Dark", "#1b1b1f"]].map(([k, label, bg]) =>
               `<button type="button" data-theme-pick="${k}" aria-pressed="${(d.theme || "system") === k}"><span class="sw" style="background:${bg}"></span>${label}</button>`).join("")}
           </div>
-          <p class="hint">System matches your phone's light or dark setting. Saves right away.</p>`)}
+          <p class="hint">System matches your phone's light or dark setting. Saves right away.</p>
+          ${first ? "" : `<div class="switch-row"><div class="txt"><div>DraftKings links on betting lines</div><span class="small muted">"Open game in DraftKings" and tappable lines on game pages. Saves right away.</span></div>
+            <label class="switch"><input type="checkbox" id="betting_links" ${d.betting_links !== false ? "checked" : ""} aria-label="DraftKings links on betting lines"><span></span></label></div>`}`)}
         ${grp("account", "👤", "Account", esc(state.user.email), `
           <div style="display:flex;gap:10px;flex-wrap:wrap">
             <button class="btn" id="setpw">Set or change password</button>
@@ -975,6 +991,13 @@
         if (!error) state.sub.theme = t;
       }
     });
+    const bl = view.querySelector("#betting_links");
+    if (bl) bl.onchange = async () => {
+      d.betting_links = bl.checked;
+      const { error } = await sb.from("subscribers").update({ betting_links: bl.checked }).eq("id", state.user.id);
+      if (error) { bl.checked = !bl.checked; d.betting_links = bl.checked; toast("Couldn't save. Try again."); return; }
+      state.sub.betting_links = bl.checked; toast(bl.checked ? "DraftKings links on" : "DraftKings links off");
+    };
     view.querySelector("#setpw").onclick = () => renderSetPassword(state.user);
     view.querySelector("#signout").onclick = async () => { store.set("pushSignedOut", true); await phoneOff(true); await sb.auth.signOut({ scope: "local" }); };   /* only this phone: the widget and other devices stay signed in */
     const rm = view.querySelector("#remove");
@@ -3993,12 +4016,17 @@
     if (!L) return "";
     const sp = side => side.line ? `${side.line}${side.odds ? ` <span class="muted">(${esc(side.odds)})</span>` : ""}` : "–";
     const summary = [L.details, L.total && `O/U ${L.total}`].filter(Boolean).join(" · ");
+    // DraftKings links (Settings › Appearance can turn them off): each line opens that bet in DraftKings'
+    // bet slip; the button opens the game. Opens the DraftKings app if it's installed, else their website.
+    const on = (state.sub || {}).betting_links !== false && g.state !== "post", lk = (L.links || {});
+    const cell = (html, url) => on && url ? `<td><a class="odds-link" href="${esc(url)}" target="_blank" rel="noopener">${html}</a></td>` : `<td>${html}</td>`;
     return `<details class="panel lines"><summary><span class="ph">📈 Betting lines</span><span class="pv">${esc(summary || "See lines")}</span></summary>
       <table class="odds"><thead><tr><th></th><th>Spread</th><th>Total</th><th>Money</th></tr></thead><tbody>
-        <tr><td class="tm">${esc(g.away.abbr || g.away.name)}</td><td>${sp(L.spread.away)}</td><td>${L.total ? `o${esc(L.total)}${L.over ? ` <span class="muted">(${esc(L.over)})</span>` : ""}` : "–"}</td><td>${esc(L.ml.away || "–")}</td></tr>
-        <tr><td class="tm">${esc(g.home.abbr || g.home.name)}</td><td>${sp(L.spread.home)}</td><td>${L.total ? `u${esc(L.total)}${L.under ? ` <span class="muted">(${esc(L.under)})</span>` : ""}` : "–"}</td><td>${esc(L.ml.home || "–")}</td></tr>
+        <tr><td class="tm">${esc(g.away.abbr || g.away.name)}</td>${cell(sp(L.spread.away), lk.spreadAway)}${cell(L.total ? `o${esc(L.total)}${L.over ? ` <span class="muted">(${esc(L.over)})</span>` : ""}` : "–", lk.over)}${cell(esc(L.ml.away || "–"), lk.mlAway)}</tr>
+        <tr><td class="tm">${esc(g.home.abbr || g.home.name)}</td>${cell(sp(L.spread.home), lk.spreadHome)}${cell(L.total ? `u${esc(L.total)}${L.under ? ` <span class="muted">(${esc(L.under)})</span>` : ""}` : "–", lk.under)}${cell(esc(L.ml.home || "–"), lk.mlHome)}</tr>
       </tbody></table>
-      <div class="small muted">${L.provider ? `Lines from ${esc(L.provider)} via ESPN. ` : ""}For info only, and they move. Must be 21+ where legal.</div></details>`;
+      ${on && lk.game ? `<a class="btn dk-btn" href="${esc(lk.game)}" target="_blank" rel="noopener">Open game in DraftKings ↗</a>` : ""}
+      <div class="small muted">${L.provider ? `Lines from ${esc(L.provider)} via ESPN. ` : ""}${on && lk.game ? "Tap a line to open it in DraftKings' bet slip. " : ""}For info only, and they move. Must be 21+ and only where sports betting is legal.</div></details>`;
   }
 
   // 🎬 Highlights and recap for finished games (open by default for your teams).

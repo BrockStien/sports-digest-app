@@ -250,12 +250,14 @@
         ${PUSH_ON ? grp("alerts", "🔔", "Alerts", "Turn on for this phone, choose which alerts", notifySection(d)) : ""}
         ${first ? "" : grp("calendar", "📅", "Calendar sync", "Your games in your phone's calendar", noH2(calendarSync()))}
         ${grp("phone", "📱", "Phone & widget", "Home Screen app and widget setup", noH2(phoneSetup()))}
-        ${grp("look", "🎨", "Appearance", "Light, dark or match your phone", `
+        ${grp("look", "🎨", "Appearance", "Light or dark, betting links", `
           <div class="theme-pick" role="group" aria-label="Appearance">
             ${[["system", "System", "linear-gradient(135deg,#fff 50%,#1b1b1f 50%)"], ["light", "Light", "#fff"], ["dark", "Dark", "#1b1b1f"]].map(([k, label, bg]) =>
               `<button type="button" data-theme-pick="${k}" aria-pressed="${(d.theme || "system") === k}"><span class="sw" style="background:${bg}"></span>${label}</button>`).join("")}
           </div>
-          <p class="hint">System matches your phone's light or dark setting. Saves right away.</p>`)}
+          <p class="hint">System matches your phone's light or dark setting. Saves right away.</p>
+          ${first ? "" : `<div class="switch-row"><div class="txt"><div>DraftKings links on betting lines</div><span class="small muted">"Open game in DraftKings" and tappable lines on game pages. Saves right away.</span></div>
+            <label class="switch"><input type="checkbox" id="betting_links" ${d.betting_links !== false ? "checked" : ""} aria-label="DraftKings links on betting lines"><span></span></label></div>`}`)}
         ${grp("account", "👤", "Account", esc(state.user.email), `
           <div style="display:flex;gap:10px;flex-wrap:wrap">
             <button class="btn" id="setpw">Set or change password</button>
@@ -299,6 +301,13 @@
         if (!error) state.sub.theme = t;
       }
     });
+    const bl = view.querySelector("#betting_links");
+    if (bl) bl.onchange = async () => {
+      d.betting_links = bl.checked;
+      const { error } = await sb.from("subscribers").update({ betting_links: bl.checked }).eq("id", state.user.id);
+      if (error) { bl.checked = !bl.checked; d.betting_links = bl.checked; toast("Couldn't save. Try again."); return; }
+      state.sub.betting_links = bl.checked; toast(bl.checked ? "DraftKings links on" : "DraftKings links off");
+    };
     view.querySelector("#setpw").onclick = () => renderSetPassword(state.user);
     view.querySelector("#signout").onclick = async () => { store.set("pushSignedOut", true); await phoneOff(true); await sb.auth.signOut({ scope: "local" }); };   /* only this phone: the widget and other devices stay signed in */
     const rm = view.querySelector("#remove");

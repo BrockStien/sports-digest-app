@@ -44,6 +44,7 @@
     calendar_attachment: true, reminder_minutes: 30, ticket_links: "favorites",
     theme: "system", email_style: "detailed", email_frequency: "daily",
     favorite_players: [],   // players followed on any team (saved right away when you tap ☆)
+    betting_links: true,    // DraftKings links in the betting lines box (Settings › Appearance)
   };
   const PUSH_ON = !!(CFG.VAPID_PUBLIC_KEY && CFG.VAPID_PUBLIC_KEY.length > 40);
   const NOTIFY_DEFAULTS = {
@@ -198,7 +199,20 @@
     if (!o || (!o.details && o.overUnder == null)) return null;
     const close = x => (x && (x.close || x.current || x.open)) || {};
     const ps = o.pointSpread || {}, ml = o.moneyline || {}, tot = o.total || {};
+    // DraftKings links: ESPN wraps DraftKings' own address (preurl) in a tracking link. Keep only the
+    // DraftKings address, e.g. sportsbook.draftkings.com/event/35244438?outcomes=… (that bet in the bet slip).
+    const dk = x => {
+      const href = ((x || {}).link || {}).href || "";
+      try {
+        const u = new URL(href), pre = u.searchParams.get("preurl") || href;
+        const d = new URL(pre);
+        return d.protocol === "https:" && /(^|\.)draftkings\.com$/.test(d.hostname) && /^\/event\/\d+/.test(d.pathname) ? d.href : "";
+      } catch { return ""; }
+    };
+    const links = { game: dk(o), spreadAway: dk(close(ps.away)), spreadHome: dk(close(ps.home)), over: dk(close(tot.over)), under: dk(close(tot.under)), mlAway: dk(close(ml.away)), mlHome: dk(close(ml.home)) };
+    if (!links.game) links.game = (Object.values(links).find(Boolean) || "").split("?")[0];
     return {
+      links,
       provider: (o.provider || {}).name || "",
       details: o.details || "",
       spread: { away: close(ps.away), home: close(ps.home) },
