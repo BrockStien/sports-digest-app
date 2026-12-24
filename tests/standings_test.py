@@ -1,0 +1,30 @@
+import re, os
+exec(open("/home/claude/repos/app/tests/my_teams_test.py").read().split("step=0")[0].replace('"8873"','"8875"').replace("localhost:8873","localhost:8875"))
+from playwright.sync_api import sync_playwright
+R=[]
+def check(n,c,x=""): R.append(("PASS" if c else "FAIL")+"  "+n+("  "+x if x else ""))
+with sync_playwright() as p:
+    b=p.chromium.launch(); pg=b.new_page(**p.devices["iPhone 13"]); errs=[]
+    pg.on("pageerror",lambda e: errs.append(str(e)))
+    pg.route(re.compile(r"cdn\.jsdelivr\.net/npm/@supabase.*"),lambda r: r.fulfill(path=LIB,content_type="application/javascript"))
+    pg.route(re.compile(r".*supabase\.co/.*"),sbh); pg.route(re.compile(r".*espn\.com/.*"),espn)
+    pg.route(re.compile(r".*espncdn\.com/.*"),lambda r: r.fulfill(status=200,content_type="image/svg+xml",body='<svg xmlns="http://www.w3.org/2000/svg"/>'))
+    pg.goto("http://localhost:8875/"); pg.wait_for_selector("#pwForm")
+    pg.fill("#email","me@example.com"); pg.fill("#password","rightpass1"); pg.click("#go"); pg.wait_for_timeout(2500)
+    pg.locator("nav >> text=Schedule").first.click(); pg.wait_for_timeout(800)
+    pg.click("[data-sv=standings]"); pg.wait_for_timeout(1500)
+    chips=pg.locator("[data-slg]").all_inner_texts()
+    check("buttons for your leagues", chips[0]=="All" and len(chips)>=3, str(chips))
+    n_all=pg.locator("#sched section.sched-card").count()
+    pg.click("[data-slg=nhl]"); pg.wait_for_timeout(400)
+    heads=pg.locator("#sched section.sched-card .ch-name").all_inner_texts()
+    check("NHL filter shows only NHL", heads==["NHL"], f"{heads} (all={n_all})")
+    pg.locator("nav >> text=Games").first.click(); pg.wait_for_timeout(600); pg.locator("nav >> text=Schedule").first.click(); pg.wait_for_timeout(800)
+    check("remembers NHL", pg.locator("[data-slg=nhl]").get_attribute("aria-pressed")=="true")
+    pg.locator("#view").screenshot(path="/tmp/stand_nhl.png")
+    pg.click("[data-slg='']"); pg.wait_for_timeout(400)
+    check("All shows every league again", pg.locator("#sched section.sched-card").count()==n_all)
+    check("no page errors", not errs, str(errs))
+    b.close()
+srv.terminate()
+print("\n".join(R))
