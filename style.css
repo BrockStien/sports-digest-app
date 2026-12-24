@@ -139,7 +139,8 @@ h2 { font-size: 18px; margin: 28px 0 10px; }
 .news-desc { font-size: 13px; color: var(--muted); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .news-img { width: 84px; height: 64px; object-fit: cover; border-radius: 8px; flex: none; background: var(--chip); }
 
-.news-lgs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 10px; }
+/* League buttons (News, Upcoming games, Standings): room above so they never touch the page header */
+.news-lgs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 12px 0 10px; margin-top: 2px; }
 .news-lgs::-webkit-scrollbar { display: none; }
 .news-lgs:empty { display: none; }
 .news-lg { flex: none; border: 1px solid var(--rule); background: var(--card); color: var(--ink); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }

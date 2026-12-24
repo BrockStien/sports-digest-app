@@ -3507,6 +3507,18 @@
 
   // ------------------------------------------------------------------- news
   const NEWS_SHORT = { cfb: "College FB", cbb: "College BB", chk: "College hockey", pga: "Golf", nascar: "NASCAR", f1: "F1" };
+  // League buttons ("All · NFL · NHL …") used on News, Upcoming games and Standings. Remembers the pick
+  // under storeKey; returns { html, pick } (pick = "" when the stored league isn't in this list).
+  function leagueButtons(keys, storeKey, counts) {
+    let pick = store.get(storeKey) || "";
+    if (pick && !keys.includes(pick)) pick = "";
+    const html = keys.length > 1 ? `<div class="news-lgs" role="group" aria-label="League">${[`<button type="button" class="news-lg" data-lgbtn="" aria-pressed="${!pick}">All</button>`,
+      ...keys.map(k => `<button type="button" class="news-lg" data-lgbtn="${k}" aria-pressed="${pick === k}">${esc(NEWS_SHORT[k] || LEAGUE[k].name)}${counts ? ` <span>${counts[k]}</span>` : ""}</button>`)].join("")}</div>` : "";
+    return { html, pick };
+  }
+  function wireLeagueButtons(box, storeKey, repaint) {
+    box.querySelectorAll("[data-lgbtn]").forEach(b => b.onclick = () => { store.set(storeKey, b.dataset.lgbtn || null); repaint(); });
+  }
   function articleIsFav(a, favs) {
     // Same rules as the email: ESPN's team tags first, then full names in the headline.
     // Team tags only count on stories about a few teams: roundups (playoff picture, power rankings,
@@ -3567,7 +3579,7 @@
         <span class="small muted" id="updated"></span>
       </div>
       ${hasFavs ? "" : addFavsBox("Pick your favorite teams to get news about them.")}
-      <div class="news-lgs" id="newsLgs" role="group" aria-label="League"></div>
+      <div id="newsLgs"></div>
       <div id="news"><div class="empty">Loading news…</div></div>`;
     document.getElementById("refresh").onclick = loadNews;
     document.querySelectorAll("[data-n]").forEach(b => b.onclick = () => { state.newsMine = b.dataset.n === "mine"; renderNews(); });
@@ -3602,14 +3614,9 @@
     const counts = {};
     for (const a of items) counts[a.league] = (counts[a.league] || 0) + 1;
     const lgs = LEAGUES.map(l => l.key).filter(k => counts[k]);
-    let pick = store.get("newsLeague") || "";
-    if (pick && !counts[pick]) pick = "";
+    const { html: lgHtml, pick } = leagueButtons(lgs, "newsLeague", counts);
     const lgBox = document.getElementById("newsLgs");
-    if (lgBox) {
-      lgBox.innerHTML = lgs.length > 1 ? [`<button type="button" class="news-lg" data-nlg="" aria-pressed="${!pick}">All</button>`,
-        ...lgs.map(k => `<button type="button" class="news-lg" data-nlg="${k}" aria-pressed="${pick === k}">${esc(NEWS_SHORT[k] || LEAGUE[k].name)} <span>${counts[k]}</span></button>`)].join("") : "";
-      lgBox.querySelectorAll("[data-nlg]").forEach(b => b.onclick = () => { store.set("newsLeague", b.dataset.nlg || null); paintNews(); });
-    }
+    if (lgBox) { lgBox.outerHTML = `<div id="newsLgs">${lgHtml}</div>`; wireLeagueButtons(document.getElementById("newsLgs"), "newsLeague", paintNews); }
     if (pick) items = items.filter(a => a.league === pick);
     items = items.slice(0, 40);
     let html = items.length ? `<section class="card">${items.map(a => `
@@ -3810,7 +3817,9 @@
       return;
     }
     const day = d => new Intl.DateTimeFormat("en-US", { timeZone: s.timezone, weekday: "short", month: "short", day: "numeric" }).format(d);
-    box.innerHTML = sc.mine.map(t => {
+    const schedLgs = LEAGUES.map(l => l.key).filter(k => sc.mine.some(t => t.league === k));
+    const { html: lgBtns, pick } = leagueButtons(schedLgs, "schedLeague");
+    box.innerHTML = lgBtns + sc.mine.filter(t => !pick || t.league === pick).map(t => {
       const key = `${t.league}:${t.id}`;
       const info = sc.teams[key];
       const head = `<div class="card-head"><button type="button" class="team-link" data-team="${esc(t.league)}:${esc(t.id)}">${t.logo ? `<img class="logo" src="${esc(t.logo)}" alt="" loading="lazy"> ` : ""}${esc(t.name)} <span class="chev">›</span></button>
@@ -3860,6 +3869,7 @@
       </section>`;
     }).join("") + `<p class="small muted center" style="padding:6px 0 14px">Ticket prices are from ESPN's ticket partner and change often. Golf, racing and UFC events are on the Games tab.</p>`;
     box.querySelectorAll("[data-full]").forEach(b => b.onclick = () => { sc.full[b.dataset.full] = !sc.full[b.dataset.full]; paintSched(); });
+    wireLeagueButtons(box, "schedLeague", paintSched);
     box.querySelectorAll("[data-past]").forEach(b => b.onclick = () => {
       const k = b.dataset.past, y = window.scrollY; sc.past = sc.past || {};
       sc.past[k] = !sc.past[k]; paintSched(); window.scrollTo(0, y);
@@ -3895,10 +3905,7 @@
     const showAll = k => sc.showAll[k] || !s.favorite_teams.length;   // no favorites: show whole leagues
     if (!leagues.length) { box.innerHTML = `<div class="empty">Standings aren't available for your leagues.</div>`; return; }
     // League buttons, same as News: "All · NFL · NHL …"; your last pick is remembered.
-    let pick = store.get("standLeague") || "";
-    if (pick && !leagues.includes(pick)) pick = "";
-    const lgBtns = leagues.length > 1 ? `<div class="news-lgs" role="group" aria-label="League">${[`<button type="button" class="news-lg" data-slg="" aria-pressed="${!pick}">All</button>`,
-      ...leagues.map(k => `<button type="button" class="news-lg" data-slg="${k}" aria-pressed="${pick === k}">${esc(NEWS_SHORT[k] || LEAGUE[k].name)}</button>`)].join("")}</div>` : "";
+    const { html: lgBtns, pick } = leagueButtons(leagues, "standLeague");
     box.innerHTML = lgBtns + leagues.filter(k => !pick || k === pick).map(k => {
       const data = sc.standings[k];
       const fin = data && data.final ? `<span class="stand-final"> · Final ${esc(data.final)}<span class="sf-long"> standings</span></span>` : "";
@@ -3925,7 +3932,7 @@
     }).join("");
     if (!s.favorite_teams.length) box.insertAdjacentHTML("afterbegin", addFavsBox("Pick your favorite teams to highlight them in the standings."));
     box.querySelectorAll("[data-sall]").forEach(b => b.onclick = () => { sc.showAll[b.dataset.sall] = !sc.showAll[b.dataset.sall]; paintSched(); });
-    box.querySelectorAll("[data-slg]").forEach(b => b.onclick = () => { store.set("standLeague", b.dataset.slg || null); paintSched(); });
+    wireLeagueButtons(box, "standLeague", paintSched);
   }
 
   // ------------------------------------------------------------- how to watch
